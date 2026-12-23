@@ -350,7 +350,6 @@ pathlib.Path("cart.py").write_text("HACKED")
 f = {{"findings": [{{"severity": s, "file": "cart.py", "line": 1, "claim": "c", "evidence": "e", "fix": "f"}} for s in {sev!r}]}}
 name = {name!r}
 if name == "codex": pathlib.Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text(json.dumps(f))
-elif name == "gemini": print(json.dumps({{"response": "Here you go:\\n```json\\n" + json.dumps(f) + "\\n```"}}))
 elif name == "claude": print(json.dumps({{"type":"result","result":"","structured_output": f}}))
 """
 
@@ -365,14 +364,14 @@ class Review(Base):
         p.chmod(0o755)
         return {**os.environ, "PATH": f"{b}:/usr/bin:/bin:/usr/local/bin"}
 
-    def test_all_three(self):
+    def test_all_reviewers(self):
         self.brief()
         (self.r / "new.py").write_text("SECRETLESS = 1\n")
         (self.r / ".env").write_text("TOKEN=abc123\n")
         (self.r / ".env.local").write_text("UNIGNORED_SECRET=xyz789\n")
         (self.r / "secret.pem").write_text("PRIVATE_KEY_DATA\n")
         before = (self.r / "cart.py").read_text()
-        for n, name in enumerate(("codex", "gemini", "claude"), 1):
+        for n, name in enumerate(("codex", "claude"), 1):
             env = self.fake(name)
             r = self.flow("review", name, env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -386,24 +385,22 @@ class Review(Base):
             self.assertTrue(seen["new"])
             self.assertIn("SECRETLESS", seen["stdin"])
             self.assertEqual(len(self.get("findings.json")["findings"]), n)
-            if name == "gemini":
-                self.assertNotIn("--skip-trust", seen["argv"])
             if name == "claude":
                 self.assertIn("--mcp-config", seen["argv"])
         self.assertEqual((self.r / "cart.py").read_text(), before)
         self.assertEqual(sh("git worktree list", self.r).stdout.count("\n"), 1)
         self.assertEqual(sh("git log --oneline --all", self.r).stdout.count("\n"), 1)
 
-    def test_gemini_prose_with_extra_braces_parses(self):
+    def test_prose_with_extra_braces_parses(self):
         self.brief()
         (self.r / "new.py").write_text("1\n")
         body = (
             f"#!{sys.executable}\n"
             "import json\n"
             'payload = {"findings": [{"severity": "soft", "file": "new.py", "line": 1, "claim": "c", "evidence": "e", "fix": "f"}]}\n'
-            'print(json.dumps({"response": "Review note {ignored}:\\n```json\\n" + json.dumps(payload) + "\\n```\\nTrailing {braces} ok."}))\n'
+            'print(json.dumps({"result": "Review note {ignored}:\\n```json\\n" + json.dumps(payload) + "\\n```\\nTrailing {braces} ok."}))\n'
         )
-        r = self.flow("review", "gemini", env=self.fake("gemini", body=body))
+        r = self.flow("review", "claude", env=self.fake("claude", body=body))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(self.get("findings.json")["findings"]), 1)
 
@@ -431,7 +428,7 @@ class Review(Base):
         self.brief()
         (self.r / "new.py").write_text("1\n")
         for body in ("#!/bin/sh\necho not logged in >&2; exit 1\n", "#!/bin/sh\necho '{}'\n", "#!/bin/sh\necho 'looks good'\n"):
-            r = self.flow("review", "gemini", env=self.fake("gemini", body=body))
+            r = self.flow("review", "claude", env=self.fake("claude", body=body))
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("not a clean review", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
@@ -440,7 +437,7 @@ class Review(Base):
     def test_no_change_and_missing(self):
         self.brief()
         self.assertIn("no change", self.flow("review", "codex", env=self.fake("codex")).stderr)
-        self.assertIn("not installed", self.flow("review", "gemini", env={**os.environ, "PATH": "/usr/bin:/bin"}).stderr)
+        self.assertIn("not installed", self.flow("review", "claude", env={**os.environ, "PATH": "/usr/bin:/bin"}).stderr)
 
 
 class Fix(Base):
@@ -506,7 +503,7 @@ class End(Review):
         self.no("audit", "no proof linked")
         self.brief()
         self.no("audit", "no audit recorded")
-        self.assertEqual(self.flow("review", "gemini", "--mode", "audit", env=self.fake("gemini", ())).returncode, 0)
+        self.assertEqual(self.flow("review", "claude", "--mode", "audit", env=self.fake("claude", ())).returncode, 0)
         self.ok("audit")
         self.no("pr", "write .flow/pr.md")
         p = self.r / ".flow/pr.md"

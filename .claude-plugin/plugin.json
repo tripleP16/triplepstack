@@ -1,7 +1,7 @@
 {
   "name": "triplepstack",
   "version": "0.2.0",
-  "description": "Modular, script-verified engineering skills for Claude Code, Codex, and Gemini: delivery flow, greenfield discovery, and legacy migration.",
+  "description": "Modular, script-verified engineering skills for Antigravity, Claude Code, and Codex: delivery flow, greenfield discovery, and legacy migration.",
   "license": "MIT",
   "repository": "https://github.com/tripleP16/triplepstack",
   "skills": [

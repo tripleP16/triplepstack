@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copies triplepstack's modular skills and plugin bundle for Antigravity, Claude Code, Codex, and Gemini.
+# Copies triplepstack's modular skills and plugin bundle for Antigravity, Claude Code, and Codex.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 home="$HOME/.triplepstack"
@@ -75,7 +75,7 @@ fi
 
 now=$(version "$repo/skills/triplepstack-flow")
 if [ -n "$was" ] && [ "$was" != "$now" ]; then
-  echo "triplepstack $was -> $now installed ($SKILLS) for Antigravity, Claude Code, Codex and Gemini. Restart any open session."
+  echo "triplepstack $was -> $now installed ($SKILLS) for Antigravity, Claude Code and Codex. Restart any open session."
 else
-  echo "triplepstack $now installed ($SKILLS) for Antigravity, Claude Code, Codex and Gemini. Restart any open session."
+  echo "triplepstack $now installed ($SKILLS) for Antigravity, Claude Code and Codex. Restart any open session."
 fi

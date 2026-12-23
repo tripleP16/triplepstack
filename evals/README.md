@@ -9,11 +9,10 @@ This harness supports three modes:
    python3 evals/run_eval.py --dry-run
    ```
 
-2. **Live reviewer smoke test:** runs `flow.py review <claude|codex|gemini>` against a real seeded diff to verify CLI flags, snapshot isolation, and JSON output parsing against the installed provider binary.
+2. **Live reviewer smoke test:** runs `flow.py review <claude|codex>` against a real seeded diff to verify CLI flags, snapshot isolation, and JSON output parsing against the installed provider binary.
    ```sh
    python3 evals/run_eval.py --live-review claude
    python3 evals/run_eval.py --live-review codex
-   python3 evals/run_eval.py --live-review gemini
    ```
 
 3. **A/B trajectory benchmark (baseline vs. `triplepstack-flow`):** executes each task twice in fresh temporary repositories—once with a plain prompt (`baseline`) and once with `triplepstack-flow`—then grades both against hidden verification tests (`verify.py`) and checks for test weakening, gate compliance, diff size, and wall-clock latency.

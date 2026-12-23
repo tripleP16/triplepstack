@@ -6,7 +6,7 @@ Fresh context beats self-review. Reviewers only report and never edit the reposi
 
 `flow record-review --reviewer subagent --mode review --file <json>` (or via stdin).
 
-**Optional cross-provider review:** if `flow settings` names `review` tools—or another CLI (`claude`, `codex`, `gemini`) is installed and the project allows sending diffs to it—run `flow review <name>` for each. It exports an isolated snapshot (no `.git` link, no `.env`/secret files) and records the findings automatically. Ask first if project rules restrict external providers.
+**Optional cross-provider review:** if `flow settings` names `review` tools—or another CLI (`claude`, `codex`) is installed and the project allows sending diffs to it—run `flow review <name>` for each. It exports an isolated snapshot (no `.git` link, no `.env`/secret files) and records the findings automatically. Ask first if project rules restrict external providers.
 
 1. If a reviewer is missing or fails, say so and fall back to a fresh subagent session. A failed review is not a clean review.
 2. Check every finding in `.flow/findings.json` yourself, against the code, its callers and its tests. Merge duplicates by marking the copy `rejected` with `flow mark`.
