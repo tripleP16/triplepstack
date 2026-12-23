@@ -1,0 +1,42 @@
+[
+ {
+  "id": "deprecated-on-event",
+  "files": "*.py",
+  "from": "0.93",
+  "bad": "^[ \\t]*@\\w+\\.on_event\\(",
+  "say": "@app.on_event is deprecated. Use an async context manager passed to FastAPI(lifespan=...)."
+ },
+ {
+  "id": "cors-wildcard-credentials",
+  "files": "*.py",
+  "bad": "allow_origins\\s*=\\s*\\[\\s*['\"]\\*['\"]\\s*\\][^)]{0,200}allow_credentials\\s*=\\s*True|allow_credentials\\s*=\\s*True[^)]{0,200}allow_origins\\s*=\\s*\\[\\s*['\"]\\*['\"]\\s*\\]",
+  "say": "Wildcard CORS origins cannot be combined with allow_credentials=True. List explicit origins."
+ },
+ {
+  "id": "raw-dict-body",
+  "files": "*.py",
+  "not_in": "test_*.py tests/*",
+  "bad": "@(?:app|router)\\.(?:post|put|patch)\\([^\\n]*\\)\\s*\\n(?:async\\s+)?def\\s+\\w+\\([^)]*:\\s*dict(?:\\s*\\[[^\\]]*\\])?\\s*[,)=]",
+  "say": "A raw dict body skips schema validation. Use a Pydantic BaseModel instead."
+ },
+ {
+  "id": "sync-httpx-in-async",
+  "files": "*.py",
+  "bad": "\\bhttpx\\.(?:get|post|put|patch|delete|head|Client)\\(",
+  "inside": "\\basync\\s+def\\b",
+  "say": "Blocking httpx calls inside async def stall the event loop. Use httpx.AsyncClient or a sync def route."
+ },
+ {
+  "id": "background-task-with-db",
+  "files": "*.py",
+  "bad": "\\bbackground_tasks\\.add_task\\([^)\\n]*\\b(?:db|session)\\b",
+  "say": "Request-scoped DB sessions close after the response. Create a fresh session inside the background task."
+ },
+ {
+  "id": "pydantic-v1-compat",
+  "files": "*.py",
+  "from": "0.100",
+  "bad": "\\bfrom\\s+pydantic\\.v1\\s+import\\b",
+  "say": "pydantic.v1 compatibility imports are deprecated. Migrate to Pydantic v2 directly."
+ }
+]

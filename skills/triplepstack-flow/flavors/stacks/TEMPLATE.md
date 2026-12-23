@@ -4,7 +4,7 @@
 # A file with the same name as a built-in one replaces it.
 #
 # It loads when 'version' finds the package, or when any 'match' rule fits:
-#   version: npm:vue | pypi:django | python | dart | flutter
+#   version: npm:vue | pypi:django | python | go | dart | flutter
 #   checked: the newest version you checked this advice with
 #   news: where to read what changed after that
 version: npm:example-framework

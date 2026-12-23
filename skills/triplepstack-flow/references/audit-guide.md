@@ -14,4 +14,4 @@ Audit checks whether the finished change actually solves the user's goal, satisf
 - Flag any `done_when` claim whose linked proof failed, ran on older code, or did not exercise the claimed behavior.
 - For risky changes, check that every listed threat is mitigated in the code and verified by an attack/negative test.
 - Flag scope creep: unrelated edits outside the goal or `out_of_scope` violations.
-- Report only what you can prove from the diff, brief, and proof summary. No findings is a valid answer.
+- No praise, summaries, or filler. Report only what you can prove from the diff, brief, and proof summary. No findings is a valid answer.

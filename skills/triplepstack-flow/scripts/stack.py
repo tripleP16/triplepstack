@@ -169,6 +169,17 @@ def flutter_versions(root, files):
     return found
 
 
+def go_versions(root, files):
+    # The 'go X.Y' directive in go.mod sets the Go language version the compiler enforces.
+    found = []
+    for path in files:
+        if Path(path).name != "go.mod":
+            continue
+        ver = first(r"^go\s+" + NUMBER, read(root / path)) or ""
+        found.append((ver, path, bool(ver), depth(path)))
+    return found
+
+
 def versions(root, files, source):
     kind, _, rest = source.partition(":")
     name, _, through = rest.partition(" through ")
@@ -176,7 +187,7 @@ def versions(root, files, source):
         return npm_versions(root, files, name, through.split())
     if kind == "pypi":
         return pypi_versions(root, files, name)
-    return {"python": python_versions, "dart": dart_versions, "flutter": flutter_versions}[kind](root, files)
+    return {"python": python_versions, "dart": dart_versions, "flutter": flutter_versions, "go": go_versions}[kind](root, files)
 
 
 # --- flavors ------------------------------------------------------------------
@@ -265,7 +276,7 @@ def _blank_preserve_newlines(match):
 def mask_comments(text, name, skip_strings=False):
     """Blank block and inline comments (and optionally string literals) while preserving line numbers."""
     suffix = Path(name).suffix.lower()
-    if suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".dart", ".vue"):
+    if suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".dart", ".vue", ".go"):
         if suffix == ".vue":
             text = re.sub(r"<!--.*?-->", _blank_preserve_newlines, text, flags=re.S)
         # Single pass so string literals containing '//' or '/*' do not trigger comment masking.

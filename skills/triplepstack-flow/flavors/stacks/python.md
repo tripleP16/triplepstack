@@ -44,7 +44,7 @@ The project's own tools first. Otherwise `ruff check`, `ruff format --check`, `p
 - `return`, `break` or `continue` in a `finally` hides errors, and now warns.
 
 ## Before 3.15
-- `open()` without `encoding="utf-8"` depends on the machine. Always give it.
+- `open()` without `encoding="utf-8"` depends on the machine. Pass `encoding="utf-8"`.
 
 ## From 3.15
 - `open()` uses UTF-8 by default. `lazy import x` for slow imports, instead of importing inside functions. `frozendict` for constant maps.

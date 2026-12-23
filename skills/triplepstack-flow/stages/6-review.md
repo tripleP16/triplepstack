@@ -2,7 +2,7 @@
 
 Fresh context beats self-review. Reviewers only report and never edit the repository.
 
-**Default (works with a single provider):** run `flow prompt review`. It writes `.flow/review-prompt.md`, the same prompt `flow review` sends: the review guide, the stack advice, the goal and criteria, any previously rejected findings for verification, the reply schema, and the diff from the base (with lockfiles/generated noise summarized as stats). Spawn a fresh read-only subagent with only that file, save its JSON reply, and record it:
+**Default (works with a single provider):** run `flow prompt review`. It writes `.flow/review-prompt.md`, the same prompt `flow review` sends: the review guide, the stack advice, the goal and criteria, any previously rejected findings for verification, the reply schema, and the diff from the base (with lockfiles/generated noise summarized as stats). Spawn the read-only `triplepstack-reviewer` subagent (or a fresh read-only subagent) with only that file, save its JSON reply, and record it:
 
 `flow record-review --reviewer subagent --mode review --file <json>` (or via stdin).
 

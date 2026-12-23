@@ -11,13 +11,17 @@ flowchart LR
   T -->|triplepstack-flow| E[Explore] --> R[Refine] --> P[Plan] --> B[Implement] --> F[Proof] --> V[Review] --> X[Fix] --> A[Audit] --> M[Pull request]
 ```
 
-## Modular Skills
+## Modular Skills & Agents
 
-| Skill | Purpose |
+| Component | Purpose |
 |---|---|
-| `triplepstack-flow` | 9-stage (or custom subset) delivery workflow from request or Jira/Linear/GitHub ticket to proven, reviewed PR |
+| `triplepstack-flow` | 9-stage (or custom subset) delivery workflow from request or Jira/Linear/GitHub ticket to proven, reviewed PR, with `flow status` session resumption |
 | `triplepstack-greenfield` | Product discovery interview → confirmed flows → verifiable user stories → idempotent tracker export |
 | `triplepstack-migration` | Legacy codebase inventory → code-quoted rules, caveats, bugs & security findings → parity-testable specs & export |
+| `agents/triplepstack-reviewer.md` | Read-only subagent (`Read`/`Grep`/`Glob`, `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 6 isolated review |
+| `agents/triplepstack-auditor.md` | Read-only subagent (`Read`/`Grep`/`Glob`, `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 8 goal & proof audit |
+| `agents/triplepstack-explorer.md` | Fast read-only scout (`model: haiku`, `effort: low`, `maxTurns: 12`) for broad Stage 1 multi-file exploration |
+| `agents/triplepstack-worker.md` | Worktree-isolated worker (`isolation: worktree`, `effort: medium`, `maxTurns: 25`) for disjoint `parallel` Stage 4 tasks |
 
 ## Install
 
@@ -46,22 +50,27 @@ All three skills support automatic discovery when relevant, or explicit invocati
 | `triplepstack-flow ENG-123 only plan` | Runs explore, refine, and plan, then stops |
 | `triplepstack-flow review` | Fresh-context review of your branch (changes nothing) |
 | `triplepstack-flow why does this test fail` | Failing repro first, root cause, minimal fix, proof |
+| `flow status` | Resumes an in-progress flow: prints current stage, completed gates, open findings, and next stage file |
 | `triplepstack-greenfield` | Interviews you, maps flows, writes stories, exports issues |
 | `triplepstack-migration` | Audits an old codebase, quotes every rule/bug, writes specs, exports issues |
 
-By default, Review and Audit use a **fresh read-only subagent** on your current provider—no extra vendor subscriptions required. `flow prompt review|audit` writes the exact prompt a CLI reviewer would get (dedicated review or audit guide, goal/criteria, proof summary for audits, schema, and the filtered diff from the base), and `flow record-review` stores the subagent's reply. Cross-provider reviews (`flow review claude|codex`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo, no `.env`/key files, and no repo agent instruction files) whenever configured or installed.
+Sequential work stays in a single session (avoiding unnecessary 3×–15× multi-agent token burn); subagents are reserved for fresh read-only **Review** (`triplepstack-reviewer`) and **Audit** (`triplepstack-auditor`), broad multi-file **Explore** (`triplepstack-explorer`), and worktree-isolated disjoint `parallel` **Implement** tasks (`triplepstack-worker`). `flow prompt review|audit` writes the exact prompt a CLI reviewer would get (dedicated review or audit guide, goal/criteria, proof summary for audits, schema, and the filtered diff from the base), and `flow record-review` stores the subagent's reply. Cross-provider reviews (`flow review claude|codex`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo, no `.env`/key files, and no repo agent instruction files) whenever configured or installed.
 
 ## Stacks
 
-`flow stack` reads versions from lockfiles and prints only version-matching advice. Native AST linters (`ruff`, `eslint`, `tsc`, `dart analyze`) are primary; `flow spots` runs 54 supplementary advisory checks (`antipatterns: "tell"` by default, opt-in `"must_fix"`).
+`flow stack` reads versions from lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `uv.lock`, `poetry.lock`, `go.mod`, `pubspec.lock`, `.fvmrc`) and prints only version-matching advice. Native AST linters (`ruff`, `eslint`, `tsc`, `go vet`, `dart analyze`) are primary; `flow spots` runs 78 supplementary advisory checks (`antipatterns: "tell"` by default, opt-in `"must_fix"`).
 
 | Stack | Advice checked up to | Checks |
 |---|---|---|
 | TypeScript | 7.1.2 | 5 |
+| React | 19.3.1 | 6 |
+| Next.js | 16.5.2 | 5 |
 | Vue | 3.5.48 | 8 |
 | Nuxt | 4.7.1 | 7 |
 | Python | 3.15 | 11 |
 | Django | 6.1.4 | 9 |
+| FastAPI | 0.168.4 | 6 |
+| Go | 1.26 | 7 |
 | Dart | 3.14 | 4 |
 | Flutter | 3.50 | 10 |
 

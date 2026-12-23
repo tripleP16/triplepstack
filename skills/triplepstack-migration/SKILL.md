@@ -1,6 +1,8 @@
 ---
 name: triplepstack-migration
 description: Legacy-code reverse engineering that turns an old codebase into code-quoted business rules, caveats, bugs and security findings, then parity-testable migration specs and optional Jira, Linear or GitHub issues. Use when rewriting, replatforming or migrating an old project, or auditing what legacy code really does.
+license: MIT
+compatibility: Requires Python 3.9+ (optional git, gh, acli, or tracker MCP for export).
 metadata:
   version: "0.2.1"
 ---
@@ -58,7 +60,7 @@ Run `mig check` until it prints READY. It also names every source file nobody lo
 
 Then ask: "Do you want these in Linear, in Jira, in GitHub Issues, or only as files?" Ask for the team, project or repository, and follow `export/<linear|jira|github>.md` in this folder, with `mig` as the command. Each flow becomes a parent issue with its features under it.
 
-Creating issues always needs an explicit yes from the user to the exact list and place that `mig export` prints—never run `--go <code>` in the same turn without waiting for their answer. Afterwards give the links, and say what is still undecided or was never reproduced.
+Wait for an explicit yes from the user to the exact list and place that `mig export` prints before creating issues—never run `--go <code>` in the same turn without waiting for their answer. Afterwards give the links, and say what is still undecided or was never reproduced.
 
 End with how to build the first one: `triplepstack-flow <first key>`.
 

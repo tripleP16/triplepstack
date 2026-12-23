@@ -17,7 +17,7 @@ from test_flex import Flex
 from test_flow import sh
 
 F = SKILL / "flavors/stacks"
-NAMES = ("typescript", "vue", "nuxt", "python", "django", "dart", "flutter")
+NAMES = ("typescript", "react", "nextjs", "vue", "nuxt", "python", "django", "fastapi", "go", "dart", "flutter")
 S = {n: json.loads((F / f"{n}.json").read_text()) for n in NAMES}
 
 
@@ -46,6 +46,13 @@ class Spots(unittest.TestCase):
             ("typescript/old-option", "5.9", "tsconfig.json", '"baseUrl": "."'),
             ("python/event-loop", "3.12", "a.py", "asyncio.get_event_loop()"),
             ("flutter/old-opacity", "3.24", "a.dart", "c.withOpacity(1)"),
+            ("react/forward-ref", "18.3", "A.tsx", "const A = forwardRef((p, r) => <div ref={r} />)"),
+            ("react/default-props", "18.3", "A.tsx", "A.defaultProps = { x: 1 }"),
+            ("nextjs/sync-request-api", "14.2", "app/page.tsx", "const c = cookies()"),
+            ("go/time-after-in-loop", "1.23", "a.go", "for {\n    select {\n    case <-time.After(time.Second):\n    }\n}"),
+            ("go/ioutil-deprecated", "1.15", "a.go", 'import "io/ioutil"'),
+            ("fastapi/deprecated-on-event", "0.90", "main.py", '@app.on_event("startup")'),
+            ("fastapi/pydantic-v1-compat", "0.95", "schemas.py", "from pydantic.v1 import BaseModel"),
         ):
             self.assertNotIn(id, self.hits(id.split("/")[0], v, f, x), id)
 
@@ -56,6 +63,7 @@ class Spots(unittest.TestCase):
             "py": "class A:\n" + "    async def f(self, a, b=1, *c):\n        x.n += 1\n        value = call(a, b, [1, 2, {'k': '%s'}])\n\n" * 6000,
             "vue": "<template>\n" + "<li class='a' v-for='a in b' :id='x'><p v-if='c'>{{ d }}</p></li>\n" * 9000 + "</template>\n",
             "ts": "export const a = (b: string, c = { d: 1 }) => { try { e() } catch (f) { g(f) } }\n" * 9000,
+            "go": "func f() error {\n\tfor _, x := range xs {\n\t\t_ = x\n\t}\n\treturn nil\n}\n" * 6000,
             "dart": "  ListView(padding: x, controller: y, children: [Text('a'), Text('b')]); final z = Foo(a: 1, b: c.d(e));\n" * 6000,
         }
         for name, items in S.items():
@@ -199,6 +207,30 @@ class Versions(Flex):
         self.assertIn("nuxt 4.7.1", out)
         self.assertIn("vue 3.5.48", out)
         self.assertIn("typescript 5.9.2 (package.json, lowest allowed)", out)
+
+    def test_react_nextjs_go_and_fastapi(self):
+        out = self.only(
+            {
+                "package.json": {"dependencies": {"next": "^16.1.0", "react": "^19.2.0"}},
+                "package-lock.json": json.dumps(
+                    {"packages": {"node_modules/next": {"version": "16.5.2"}, "node_modules/react": {"version": "19.3.1"}}}, indent=2
+                ),
+            }
+        )
+        self.assertIn("nextjs 16.5.2", out)
+        self.assertIn("react 19.3.1", out)
+        out2 = self.only({"package.json": {"dependencies": {"next": "^15.5.0"}}})
+        self.assertIn("nextjs 15.5.0", out2)
+        self.assertIn("react (version unknown)", out2)
+        self.assertIn("go 1.24.2 (go.mod)", self.only({"go.mod": "module example.com/app\n\ngo 1.24.2\n"}))
+        out3 = self.only(
+            {
+                "pyproject.toml": '[project]\nrequires-python = ">=3.12"\ndependencies = ["fastapi>=0.115"]\n',
+                "uv.lock": '[[package]]\nname = "fastapi"\nversion = "0.168.4"\n',
+            }
+        )
+        self.assertIn("fastapi 0.168.4 (uv.lock)", out3)
+        self.assertIn("python 3.12", out3)
 
     def test_python(self):
         for files, want in (

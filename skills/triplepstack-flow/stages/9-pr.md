@@ -27,6 +27,6 @@ What could break, and how to undo it.
 
 With a ticket, name it in the title and the text, the way its tracker file says. Mention any criterion that was dropped.
 
-Run `flow check pr`. Show the user the title, the text, the target branch and anything unproven. **Stop and wait.** After a yes, push and open it as a draft. Merging is always the user's job.
+Run `flow check pr`. Show the user the title, the text, the target branch and anything unproven. **Stop and wait.** After a yes, push and open it as a draft. Only the user merges.
 
 Then offer once to add the PR link to the ticket or move its status, unless `ticket_updates` is `never`. Show the exact comment or status first.

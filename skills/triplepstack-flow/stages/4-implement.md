@@ -1,6 +1,6 @@
 # 4 Implement
 
-**Who builds:** isolate each task so exploration noise does not pollute implementation. Whenever your tool supports subagents, run each planned task in a fresh subagent (each in its own worktree for tasks sharing a `parallel` name). Give each subagent only: the task from `.flow/plan.json`, `.flow/brief.json`, its files, its contracts, the relevant `flow stack` advice, and its check command. You merge and rerun the checks. Without subagents, do the tasks in order.
+**Who builds:** run sequential tasks in the main session so shared context is not paid for twice. Only spawn worktree-isolated `triplepstack-worker` subagents (one per task) for tasks sharing a `parallel` group with disjoint files and contracts. Give each worker only its task from `.flow/plan.json`, `.flow/brief.json`, its files, its contracts, the relevant `flow stack` advice, and its check command. Merge their worktrees and rerun checks yourself. Without subagents, run every task in order.
 
 For each task, or for the whole change if there is no plan:
 
