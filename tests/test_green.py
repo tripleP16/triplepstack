@@ -395,6 +395,23 @@ class Green(unittest.TestCase):
         self.assertIn("Story", m[0]["args"])
         self.assertIn("SHOP-41", m[1]["body"])
         self.assertIn("use the project key", self.run_("export", "--to", "jira", "--where", "shop").stderr)
+        # JSON parsing picks the created issue's key even when the echoed description mentions another key.
+        (self.d / ".greenfield/export.json").unlink()
+        echo_acli = (
+            f"#!{sys.executable}\nimport json, sys\n"
+            "print(json.dumps({'description': 'Depends on SHOP-12', 'key': 'SHOP-99'}))\n"
+        )
+        self.tool("acli", echo_acli)
+        c2, _ = self.code("--to", "jira", "--where", "SHOP")
+        m1 = full()
+        m1["stories"] = [m1["stories"][0]]
+        m1["flows"][0]["goes_wrong"][0]["story"] = "S1"
+        m1["unsure"] = []
+        self.map(m1)
+        c2, _ = self.code("--to", "jira", "--where", "SHOP")
+        r2 = self.run_("export", "--to", "jira", "--where", "SHOP", "--go", c2)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("created SHOP-99 for S1", r2.stdout)
 
     def test_issue_is_readable_by_prod_flow(self):
         self.map(full())

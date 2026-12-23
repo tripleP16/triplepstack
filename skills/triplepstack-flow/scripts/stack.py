@@ -263,19 +263,25 @@ def _blank_preserve_newlines(match):
 
 
 def mask_comments(text, name, skip_strings=False):
-    """Blank block comments (and optionally string literals) while preserving line numbers."""
+    """Blank block and inline comments (and optionally string literals) while preserving line numbers."""
     suffix = Path(name).suffix.lower()
     if suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".dart", ".vue"):
         if suffix == ".vue":
             text = re.sub(r"<!--.*?-->", _blank_preserve_newlines, text, flags=re.S)
-        if skip_strings:
-            # Single pass so string literals containing '/*' do not eat subsequent code.
-            token = r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`|/\*.*?\*/'
-            text = re.sub(token, _blank_preserve_newlines, text, flags=re.S)
-        else:
-            text = re.sub(r"/\*.*?\*/", _blank_preserve_newlines, text, flags=re.S)
-    elif suffix == ".py" and skip_strings:
-        text = re.sub(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', _blank_preserve_newlines, text)
+        # Single pass so string literals containing '//' or '/*' do not trigger comment masking.
+        token = r'("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`)|(/\*[\s\S]*?\*/|//[^\n]*)'
+        text = re.sub(
+            token,
+            lambda m: (_blank_preserve_newlines(m) if skip_strings else m.group(0)) if m.group(1) else _blank_preserve_newlines(m),
+            text,
+        )
+    elif suffix == ".py":
+        token = r'("""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')|(#[^\n]*)'
+        text = re.sub(
+            token,
+            lambda m: (_blank_preserve_newlines(m) if skip_strings else m.group(0)) if m.group(1) else _blank_preserve_newlines(m),
+            text,
+        )
     return text
 
 

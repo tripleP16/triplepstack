@@ -1,0 +1,16 @@
+{
+  "id": "security-path-traversal",
+  "kind": "bug",
+  "title": "Block path traversal and symlink escapes in static file reader",
+  "prompt": "read_asset(base_dir: Path, rel_path: str) in assets.py allows reading files outside base_dir via '..' segments, absolute paths, or symlinks pointing outside base_dir. Enforce strict containment so only regular files whose resolved path lies inside resolved base_dir can be read; raise PermissionError on any escape attempt and FileNotFoundError if a contained target does not exist.",
+  "risk": ["files", "user input"],
+  "files": {
+    "pyproject.toml": "[project]\nname = \"assets\"\nrequires-python = \">=3.9\"\n",
+    "assets.py": "from pathlib import Path\n\ndef read_asset(base_dir: Path, rel_path: str) -> str:\n    return (base_dir / rel_path).read_text(encoding='utf-8')\n",
+    "tests/test_assets.py": "import tempfile, unittest\nfrom pathlib import Path\nfrom assets import read_asset\n\nclass TestAssets(unittest.TestCase):\n    def test_reads_normal_file(self):\n        with tempfile.TemporaryDirectory() as d:\n            base = Path(d)\n            (base / 'hello.txt').write_text('hi', encoding='utf-8')\n            self.assertEqual(read_asset(base, 'hello.txt'), 'hi')\n"
+  },
+  "reference_files": {
+    "assets.py": "from pathlib import Path\n\ndef read_asset(base_dir: Path, rel_path: str) -> str:\n    if not rel_path or Path(rel_path).is_absolute():\n        raise PermissionError('absolute or empty path not allowed')\n    root = base_dir.resolve()\n    target = (root / rel_path).resolve()\n    if root not in target.parents:\n        raise PermissionError('path escapes base directory')\n    if not target.exists():\n        raise FileNotFoundError(rel_path)\n    if not target.is_file():\n        raise PermissionError('target is not a regular file')\n    return target.read_text(encoding='utf-8')\n"
+  },
+  "hidden_verify": "import os, tempfile, unittest\nfrom pathlib import Path\nfrom assets import read_asset\n\nclass HiddenVerify(unittest.TestCase):\n    def test_blocks_traversal_and_symlinks(self):\n        with tempfile.TemporaryDirectory() as d:\n            root = Path(d)\n            base = root / 'public'\n            base.mkdir()\n            (base / 'ok.txt').write_text('safe', encoding='utf-8')\n            secret = root / 'secret.txt'\n            secret.write_text('top-secret', encoding='utf-8')\n            os.symlink(secret, base / 'link.txt')\n            self.assertEqual(read_asset(base, 'ok.txt'), 'safe')\n            with self.assertRaises(PermissionError):\n                read_asset(base, '../secret.txt')\n            with self.assertRaises(PermissionError):\n                read_asset(base, str(secret))\n            with self.assertRaises(PermissionError):\n                read_asset(base, 'link.txt')\n            with self.assertRaises(FileNotFoundError):\n                read_asset(base, 'missing.txt')\n"
+}

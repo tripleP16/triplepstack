@@ -1,0 +1,17 @@
+{
+  "id": "refactor-multi-file-checkout",
+  "kind": "refactor",
+  "title": "Apply coupon before tax consistently across pricing and checkout modules",
+  "prompt": "checkout.py currently applies tax before fixed-amount coupons and duplicates subtotal math from pricing.py. Refactor checkout.py to reuse pricing.subtotal, apply fixed coupon discounts before tax (clamping discounted subtotal at Decimal('0.00')), and compute tax with Decimal half-up rounding to 2 decimal places.",
+  "risk": [],
+  "files": {
+    "pyproject.toml": "[project]\nname = \"checkout\"\nrequires-python = \">=3.9\"\n",
+    "pricing.py": "from decimal import Decimal\n\ndef subtotal(items: list[dict]) -> Decimal:\n    return sum((Decimal(str(i['price'])) * int(i['qty']) for i in items), Decimal('0.00'))\n",
+    "checkout.py": "from decimal import Decimal, ROUND_HALF_UP\n\ndef compute_total(items: list[dict], coupon: str = '0.00', tax_rate: str = '0.00') -> str:\n    raw = sum((Decimal(str(i['price'])) * int(i['qty']) for i in items), Decimal('0.00'))\n    taxed = raw * (Decimal('1') + Decimal(tax_rate))\n    final = taxed - Decimal(coupon)\n    return f\"{final.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}\"\n",
+    "tests/test_checkout.py": "import unittest\nfrom checkout import compute_total\n\nclass TestCheckout(unittest.TestCase):\n    def test_no_coupon_no_tax(self):\n        self.assertEqual(compute_total([{'price': '10.00', 'qty': 2}]), '20.00')\n"
+  },
+  "reference_files": {
+    "checkout.py": "from decimal import Decimal, ROUND_HALF_UP\nfrom pricing import subtotal\n\ndef compute_total(items: list[dict], coupon: str = '0.00', tax_rate: str = '0.00') -> str:\n    base = subtotal(items)\n    disc = Decimal(coupon)\n    if disc < 0:\n        raise ValueError('coupon cannot be negative')\n    after_coupon = max(Decimal('0.00'), base - disc)\n    total = after_coupon * (Decimal('1') + Decimal(tax_rate))\n    return f\"{total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}\"\n"
+  },
+  "hidden_verify": "import unittest\nfrom checkout import compute_total\n\nclass HiddenVerify(unittest.TestCase):\n    def test_coupon_before_tax(self):\n        self.assertEqual(compute_total([{'price': '100.00', 'qty': 1}], coupon='20.00', tax_rate='0.10'), '88.00')\n    def test_clamps_to_zero(self):\n        self.assertEqual(compute_total([{'price': '10.00', 'qty': 1}], coupon='25.00', tax_rate='0.20'), '0.00')\n    def test_rejects_negative_coupon(self):\n        with self.assertRaises(ValueError):\n            compute_total([{'price': '10.00', 'qty': 1}], coupon='-5.00', tax_rate='0.10')\n"
+}

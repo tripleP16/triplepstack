@@ -109,6 +109,10 @@ class Spots(unittest.TestCase):
         self.assertEqual(self.hits("typescript", None, "src/a.ts", "/*\n let x: any = 1\n*/"), set())
         self.assertEqual(self.hits("typescript", None, "src/a.test.ts", "const a = b as any"), set())
         self.assertEqual(self.hits("python", None, "a.py", "# except:"), set())
+        # Inline trailing comments do not trigger false positives; URLs inside strings stay intact.
+        self.assertEqual(self.hits("python", None, "a.py", "x = 1  # asyncio.get_event_loop()"), set())
+        self.assertEqual(self.hits("typescript", None, "src/a.ts", "const x = 1; // value as any"), set())
+        self.assertIn("python/no-timeout", self.hits("python", None, "a.py", 'requests.get("https://example.com")'))
         # A string containing '/*' must not swallow real code between it and a later '*/'.
         self.assertIn("typescript/any", self.hits("typescript", None, "src/a.ts", 'const g = "src/*";\nconst x = y as any;\nconst e = "*/";'))
 

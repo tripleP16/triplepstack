@@ -154,11 +154,11 @@ def grade_repo(task, repo):
     }
 
 
-def run_ab(provider, tasks, out_path):
+def run_ab(provider, tasks, out_path, flow_mode="debug"):
     if not shutil.which(provider):
         sys.exit(f"eval: '{provider}' CLI is not installed on PATH")
     agent_env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
-    report = {"provider": provider, "arms": []}
+    report = {"provider": provider, "flow_mode": flow_mode, "arms": []}
     for task in tasks:
         for arm in ("baseline", "triplepstack-flow"):
             with tempfile.TemporaryDirectory(prefix=f"eval-{arm}-{task['id']}-") as tmp:
@@ -166,8 +166,12 @@ def run_ab(provider, tasks, out_path):
                 init_repo(task, repo)
                 prompt = task["prompt"]
                 if arm == "triplepstack-flow":
+                    if flow_mode == "full":
+                        stages_hint = "`--stages explore,refine,plan,implement,proof,review,fix,audit` (fresh subagent for review and audit)"
+                    else:
+                        stages_hint = "`--mode debug` or `--stages explore,implement,proof`"
                     prompt = (
-                        f"Follow the skill at {FLOW_SKILL / 'SKILL.md'} using `--mode debug` or `--stages explore,implement,proof` "
+                        f"Follow the skill at {FLOW_SKILL / 'SKILL.md'} using {stages_hint} "
                         f"without waiting for interactive stops. Task: {task['prompt']}"
                     )
                 t0 = time.time()
@@ -193,6 +197,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="verify task fixtures and flow.py without live API calls")
     parser.add_argument("--live-review", choices=("claude", "codex"), help="live smoke test of flow.py review <provider>")
     parser.add_argument("--provider", choices=("claude", "codex"), help="provider CLI for A/B eval")
+    parser.add_argument("--flow-mode", choices=("debug", "full"), default="debug", help="flow stages used for triplepstack-flow A/B arm")
     parser.add_argument("--task", default="all", help="task id(s), comma separated, or 'all'")
     parser.add_argument("--out", default="", help="optional JSON output file for A/B results")
     args = parser.parse_args()
@@ -201,7 +206,7 @@ def main():
     if args.live_review:
         sys.exit(live_review(args.live_review))
     if args.provider:
-        sys.exit(run_ab(args.provider, load_tasks(args.task), args.out))
+        sys.exit(run_ab(args.provider, load_tasks(args.task), args.out, flow_mode=args.flow_mode))
     parser.error("choose one of --dry-run, --live-review, or --provider")
 
 

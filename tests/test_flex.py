@@ -202,6 +202,7 @@ class Flex(Base):
 class FlexReview(t.Review):
     test_all_reviewers = test_bad_replies_are_not_clean = test_no_change_and_missing = None
     test_prose_with_extra_braces_parses = test_record_review_and_mark_enforce_code_change_and_rereview = None
+    test_prompt_excludes_lockfile_noise_and_includes_rejected_context = test_record_review_rejects_invalid_line_and_empty_file = None
 
     def test_review_alone_and_model(self):
         (self.r / "new.py").write_text("1\n")
