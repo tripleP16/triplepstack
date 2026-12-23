@@ -6,66 +6,53 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ### Changed (Breaking)
 
-- Simplified installation strictly to `npx skills add tripleP16/triplepstack` and removed native plugin manifests (`plugin.json`, `hooks.json`, `.claude-plugin/`), shell installers (`install.sh`, `scripts/install.sh`), and standalone `hooks/guard.py`.
+- Simplified installation to `npx skills add tripleP16/triplepstack` and removed root plugin manifests (`plugin.json`, `hooks.json`, `.claude-plugin/`), shell installers (`install.sh`, `scripts/install.sh`), and the standalone top-level `hooks/guard.py`.
 
 ### Added
 
+- Opt-in bundled `PreToolUse` guard hook (`skills/triplepstack-flow/scripts/guard.py`) and `flow install-hooks [--target claude|antigravity|all] [--scope project|user] [--dry-run] [--uninstall]` for harness-level protection of `.flow/proof.json`, `.flow/findings.json`, pushes, PR/MR creation, and `export --go`.
+- Skill trigger/routing evaluation dataset (`evals/triggers.json`) and `--trigger-eval` mode in `evals/run_eval.py` (plus `trigger-eval` option in `live-eval.yml`) measuring accuracy, false-positive rate, and per-skill precision/recall/F1 across positive, negative, and boundary prompts.
+- Token/cost telemetry (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens`, `cost_usd`, `num_turns`), `--trials N`, `--transcripts-dir`, and aggregate baseline-vs-skill ROI deltas (`pass_rate_delta`, `token_ratio`, `cost_ratio`, `seconds_ratio`) in `evals/run_eval.py`.
 - Dedicated `references/audit-guide.md` and automatic `.flow/proof.json` run summaries in `--mode audit` prompts so Audit checks goal completion and real proof rather than duplicating Review.
 - Round-2+ review prompts include previously rejected findings (as untrusted context to verify) to reduce review oscillation.
 - `flow doctor` (runtime, git, settings, and optional CLI check), `flow status` (session resumption with current stage, completed gates, open findings, and next stage file), and `flow summary` (session telemetry).
 - Context-scoped Q4 2026 subagents in `agents/`: read-only `triplepstack-reviewer` & `triplepstack-auditor` (`omitClaudeMd: true`, `effort: high`, `maxTurns: 15`), fast read-only `triplepstack-explorer` (`model: haiku`, `effort: low`, `maxTurns: 12`), and worktree-isolated `triplepstack-worker` (`isolation: worktree`, `effort: medium`, `maxTurns: 25`), with single-agent-first orchestration and zero persona/praise slop.
 - Four new version-aware stack flavors with 24 advisory checks (78 total across 11 stacks): **React** (`19.3.1`), **Next.js** (`16.5.2`), **Go** (`1.26`, detected from `go.mod`), and **FastAPI** (`0.168.4`).
 - Immutable `.flow/baseline.json` written by `flow start` to prevent silent downgrades of `kind`, `checks`, `risk`, `size`, `stages`, `base`, or `tickets` in `brief.json`.
-- AAIF `agentskills.io` `license: MIT` and `compatibility:` frontmatter on all three `SKILL.md` files and `<untrusted_goal>`/`<untrusted_diff>` XML delimiters in review/audit prompts.
-- Modularized `skills/triplepstack-flow/scripts/flow.py` into focused stdlib modules (`git_ops.py`, `tickets.py`, `review.py`, `gates.py`, `flow.py`).
-- Parallelized `tests/run.py`, added `ruff` lint and `--dry-run` evals to CI, expanded `evals/tasks/` to 8 multi-file/security/concurrency tasks, and added `--flow-mode full` to `evals/run_eval.py`.
+- AAIF `agentskills.io` `license: MIT` and `compatibility:` frontmatter on all three `SKILL.md` files (verified by `tools/release.py check`) and `<untrusted_goal>`/`<untrusted_diff>` XML delimiters in review/audit prompts.
+- Modularized `skills/triplepstack-flow/scripts/flow.py` into focused stdlib modules (`git_ops.py`, `tickets.py`, `review.py`, `gates.py`, `guard.py`, `flow.py`).
+- Parallelized `tests/run.py`, added `ruff` lint and `--dry-run` evals to CI, expanded `evals/tasks/` to 10 tasks (adding multi-file security, concurrency, permission/audit, and N+1 batch-loader tasks), and added `--flow-mode full` to `evals/run_eval.py`.
+- Added Antigravity setup instructions to the Jira and Linear tracker docs.
 
 ### Fixed
 
-- `review_prompt()` now excludes lockfiles and generated `NOISE_FILE` diffs (summarizing them as stats) so dependency updates do not trip `MAX_DIFF`.
-- `export_snapshot()` strips repo-level agent instruction/config files (`.codex/`, `.claude/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) from external reviewer snapshots.
+- Fixed headless Claude A/B eval command in `evals/run_eval.py` to pass `--output-format json` and `--allowedTools Bash,Read,Edit,Write,MultiEdit,Grep,Glob` so non-interactive `--print` runs can execute `flow.py` and tests.
+- Cached `snapshot_tree()` per read-only CLI invocation (`flow check`, `flow summary`, `flow spots`, `flow prompt`) to avoid redundant `git add -A` / `write-tree` scans.
+- Expanded `SECRET_FILE` exclusions (SSH keys, credential/service-account JSONs, `.npmrc`, `.pypirc`, `.netrc`, `secrets.yaml|json`, keystores), expanded `SNAPSHOT_EXCLUDED` (`.github/copilot-instructions.md`, `.windsurfrules`, `.cursorrules`, `.clinerules`), and passed `-c mcp_servers={}` to `codex exec` reviewers.
+- Hardened `is_noop_cmd()` in `gates.py` to catch wrapped no-ops (`env true`, `command :`, `sh -c true`, `python3 -c ""`, `python3 -c "pass"`).
+- `review_prompt()` excludes lockfiles and generated `NOISE_FILE` diffs (summarizing them as stats) so dependency updates do not trip `MAX_DIFF`.
+- `export_snapshot()` strips repo-level agent instruction/config files from external reviewer snapshots.
 - `validate_findings()` rejects `line < 1` and empty file paths, and `store_review()` warns when a finding cites a nonexistent file.
 - `gate_plan()` rejects missing/duplicate task IDs and circular `depends_on` graphs.
 - `gate_proof()` requires `exit == 0`, rejects shell-chained no-op commands (`|| true`, `; true`, `python3 -c 'pass'`, `node -e ""`), verifies `target` on `perf-before`/`perf-after` runs, and rejects mutation runs recorded before the current code's first passing test even when no earlier test ran.
 - `gate_fix()` rejects findings marked `fixed` before any code changed (`marked_tree == item["tree"]`), and `gate_pr()` flags post-review edits when `audit` is omitted.
 - `weakened_tests()` no longer treats any bare `for ... in` loop as a parameterized test refactor, and recognizes Go and Rust assertions.
 - `issues.py` parses `acli jira workitem create --json` as JSON before regex fallback (avoiding capturing keys mentioned in descriptions) and cleans up `issue.txt` in `finally`.
-- `stack.py` strips inline trailing `#` and `//` comments outside string literals while keeping URLs inside strings intact.
-
-### Fixed
-
-- A run from a ticket starts once. The skill used to run `flow start` inside the ticket stage and again in Start, and the second one moved `.flow/ticket.md` and the criteria into `.flow/old/`, so the ticket check failed later. The ticket stage now has a Read part before `flow start` and a Record part after it, and `flow start` says when it set aside a ticket copy.
-- The fresh-subagent review and audit see the whole change. The stage files asked for "the current git diff", which is empty once the work is committed and misses new files. `flow prompt review|audit` now writes the same prompt `flow review` sends, with the reply schema and the fenced diff from the base.
-- The refine stage ends with `flow check refine`, and keeps the `from` link from each `done_when` item to its ticket criterion.
-- Explore allows the one edit it asks for: a new failing test that reproduces a bug.
-- The skill no longer says to always stop at the plan, which the `stops` setting can turn off.
-- The guard hook catches more ways to write `.flow/proof.json` or `.flow/findings.json`: paths such as `.flow/./proof.json` or `sub/../.flow/proof.json`, quoted paths, `truncate`, `dd of=`, `sponge`, `ln`, Python `open(..., 'r+')` and Node `writeFileSync`.
-- The guard hook asks before `git push`, `gh pr create` and `export --go` also when the command starts with spaces, sits on a later line, has a `FOO=1` prefix or an `env` or `command` wrapper, runs in `( )`, uses a quoted `-C 'my repo'`, or runs Python with `-B`. A hook input that is not a JSON object no longer crashes it.
-- `flow spots` finds `@ts-ignore`, `@ts-nocheck` and Dart `// ignore:` on a line of their own. Before, every line that starts with a comment was skipped, so these never fired.
-- A string such as `"src/*"` no longer hides the code after it from `flow spots` until a later `*/`.
-- A broken `node_modules/<package>/package.json` no longer stops `flow stack`. It falls back to the lockfile.
-- Running the tests again after undoing the deliberate break no longer makes `flow check proof` call the break out of date.
-- With `max_rounds` above 2, a `blocker` or `hard` finding from a later review round needs a review after that round. Before, an earlier round counted.
-- `/usr/bin/true` and `/bin/true` count as no-op checks, like `true`.
-- `flow run` with unbalanced quotes, and `flow record-review --file` or `flow review --flavor` with a missing file, stop with a message instead of a traceback.
-- The `.flow` files are written as UTF-8 and replaced in one step, so a goal or ticket with accents works under a non-UTF-8 locale, such as on Windows.
-- `mig check` no longer accepts a path in `files` that points outside the old project, such as `../secret.txt`.
-- `green` says when `map.json` does not have the shape of `map.md`, and both exports say when `export.json` is not valid JSON, instead of a traceback.
-- The A/B eval records `tests_weakened`, which its README promised, and counts new files in `changed_lines`.
-- The live eval workflow fails when the eval fails. GitHub's default shell has no `pipefail`, so `| tee` hid the exit code.
-- The installer leaves out `__pycache__` and `.DS_Store`.
-- `tools/release.py check` also checks that both `hooks.json` files are valid JSON, that `hooks/guard.py` is there, and that the README's check counts per stack match the rule files.
-
-### Added
-
-- The Jira and Linear setup lines say how to connect in Antigravity.
+- `stack.py` strips inline trailing `#` and `//` comments outside string literals while keeping URLs inside strings intact; `flow spots` finds `@ts-ignore`, `@ts-nocheck` and Dart `// ignore:` on comment lines; a string containing `/*` no longer hides subsequent code; broken `node_modules/<pkg>/package.json` falls back to lockfiles.
+- Ticket path starts once (`stages/0-ticket.md` split into Read and Record around `flow start`) so `.flow/ticket.md` is not archived away.
+- Fresh-subagent review and audit share `review_prompt()` via `flow prompt review|audit` so they see committed work, untracked files, schema, and fenced diffs.
+- `2-refine.md` ends with `flow check refine` and preserves `from` links on `done_when` items; `1-explore.md` explicitly allows a new failing bug repro test; `SKILL.md` defers stop points to `flow start`.
+- With `max_rounds` above 2, later-round `blocker`/`hard` findings require a review after that round; rerunning tests after undoing a mutation break no longer marks the break stale.
+- `flow run` with unbalanced quotes and missing `--file` / `--flavor` paths exit cleanly without tracebacks; `.flow` JSON files are written atomically as UTF-8.
+- `mig check` rejects `files` patterns pointing outside the old project; `green` and `mig` handle invalid map/export JSON cleanly.
+- Live-eval CI sets `set -euo pipefail` so `| tee` cannot mask failing evals.
+- `tools/release.py check` verifies stack JSON validity, README check counts, `SKILL.md` frontmatter metadata, `scripts/guard.py`, and `evals/triggers.json`.
 
 ### Changed
 
-- Skill descriptions name the cases each skill handles. `triplepstack-flow` no longer says "non-trivial", since it has a small mode.
-- Greenfield and migration save each answer as it comes, so a stopped interview can go on from the map.
-- The migration explore subagent gets the old project's path and its flow's entries. Caveat, bug and security are defined where findings get their kind.
-- Limits in the stage files name their setting (`small_lines`, `max_parallel`, `max_rounds`) instead of repeating its default as a rule.
+- Skill descriptions name the exact triggers each skill handles (`triplepstack-flow` no longer says "non-trivial", since it has a small mode).
+- Greenfield and migration save each answer as it comes so an interrupted interview can resume from the map; migration explore subagents receive the old project path and flow entries; finding kinds are defined inline where assigned.
+- Limits in stage files reference their setting (`small_lines`, `max_parallel`, `max_rounds`) instead of hardcoding defaults.
 
 ## [0.2.1] - 2026-12-23
 

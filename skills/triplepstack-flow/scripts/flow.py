@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keeps the skill's folder clean
 
-from gates import GATES, NOOP_CMD, cmd_check, latest, setup_failure, weakened_tests
+from gates import GATES, cmd_check, is_noop_cmd, latest, setup_failure, weakened_tests
 from git_ops import (
     DEFAULTS,
     MODES,
@@ -29,6 +29,7 @@ from git_ops import (
     TEST_FILE,
     TOOLS,
     VERSION_RE,
+    cached_tree,
     changed_files,
     chosen_stages,
     detect_base,
@@ -46,6 +47,7 @@ from git_ops import (
     state_dir,
     version,
 )
+from guard import install_hooks
 from review import cmd_mark, cmd_prompt, cmd_record_review, cmd_review
 from tickets import cmd_ticket, read_ticket
 
@@ -89,7 +91,8 @@ def cmd_stack(args):
 
 def cmd_spots(args):
     root = repo_root()
-    left, kept = spots(root, load(root, "brief.json"))
+    with cached_tree():
+        left, kept = spots(root, load(root, "brief.json"))
     for hit in left:
         print(f"{hit['file']}:{hit['line']} {hit['id']}: {hit['say']}")
     for hit in kept:
@@ -130,11 +133,12 @@ def cmd_doctor(args):
 def cmd_summary(args):
     """Print concise run telemetry for the active .flow session."""
     root = repo_root()
-    brief = load(root, "brief.json")
-    runs = load(root, "proof.json", [])
-    fdata = load(root, "findings.json", {"reviews": [], "findings": []})
-    tree = snapshot_tree(root)
-    stages = chosen_stages(brief)
+    with cached_tree():
+        brief = load(root, "brief.json")
+        runs = load(root, "proof.json", [])
+        fdata = load(root, "findings.json", {"reviews": [], "findings": []})
+        tree = snapshot_tree(root)
+        stages = chosen_stages(brief)
     print(f"goal: {brief.get('goal') or '(none)'}")
     print(f"kind: {brief.get('kind', 'feature')} ({brief.get('size', 'full')}), stages: {', '.join(stages)}")
     if runs:
@@ -163,6 +167,21 @@ def cmd_summary(args):
         print("findings: 0")
 
 
+def cmd_install_hooks(args):
+    """Install or remove optional PreToolUse guard hooks for Claude Code and Antigravity."""
+    root = repo_root() if args.scope == "project" else None
+    targets = ("claude", "antigravity") if args.target == "all" else (args.target,)
+    try:
+        results = install_hooks(targets, scope=args.scope, root=root, dry_run=args.dry_run, uninstall=args.uninstall)
+    except ValueError as error:
+        die(str(error))
+    action = "would remove" if args.uninstall and args.dry_run else "removed" if args.uninstall else "would write" if args.dry_run else "installed"
+    for row in results:
+        print(f"{action} {row['target']} guard hook -> {row['path']}")
+        if args.dry_run:
+            print(json.dumps(row["config"], indent=2))
+
+
 def stage_file(stage):
     return SKILL / "stages" / f"{STAGES.index(stage) + 1}-{stage}.md"
 
@@ -179,29 +198,30 @@ def cmd_status(args):
     if not (root / ".flow/brief.json").exists():
         print("no active flow (.flow/brief.json is missing). Run 'flow start' to begin.")
         return
-    brief = load(root, "brief.json")
-    cfg = settings(root)
-    stages = chosen_stages(brief)
-    runs = load(root, "proof.json", [])
-    findings_data = load(root, "findings.json", {"reviews": [], "findings": []})
-    findings = findings_data.get("findings", [])
-    reviews = findings_data.get("reviews", [])
-    tree = snapshot_tree(root)
+    with cached_tree():
+        brief = load(root, "brief.json")
+        cfg = settings(root)
+        stages = chosen_stages(brief)
+        runs = load(root, "proof.json", [])
+        findings_data = load(root, "findings.json", {"reviews": [], "findings": []})
+        findings = findings_data.get("findings", [])
+        reviews = findings_data.get("reviews", [])
+        tree = snapshot_tree(root)
 
-    gate_problems = {s: eval_gate_safe(root, s) for s in stages if s in GATES}
-    completed_gates = [s for s in stages if s in gate_problems and not gate_problems[s]]
-    pending_gates = [s for s in stages if s in gate_problems and gate_problems[s]]
+        gate_problems = {s: eval_gate_safe(root, s) for s in stages if s in GATES}
+        completed_gates = [s for s in stages if s in gate_problems and not gate_problems[s]]
+        pending_gates = [s for s in stages if s in gate_problems and gate_problems[s]]
 
-    diff_exists = bool(changed_files(root, brief))
-    has_review = any(r.get("mode") == "review" for r in reviews)
-    has_checklist = bool(brief.get("checklist"))
-    has_repro = any(r.get("kind") == "repro" for r in runs)
-    needed_checks = brief.get("checks", [])
-    fresh_checks = sum(
-        1 for kind in needed_checks
-        if (run := latest(runs, kind)) and not run["exit"] and run["tree"] == tree and not NOOP_CMD.search(str(run.get("command") or ""))
-    )
-    has_check_run = any(r.get("kind") in needed_checks for r in runs)
+        diff_exists = bool(changed_files(root, brief))
+        has_review = any(r.get("mode") == "review" for r in reviews)
+        has_checklist = bool(brief.get("checklist"))
+        has_repro = any(r.get("kind") == "repro" for r in runs)
+        needed_checks = brief.get("checks", [])
+        fresh_checks = sum(
+            1 for kind in needed_checks
+            if (run := latest(runs, kind)) and not run["exit"] and run["tree"] == tree and not is_noop_cmd(run.get("command"))
+        )
+        has_check_run = any(r.get("kind") in needed_checks for r in runs)
 
     current_stage = None
     for stage in stages:
@@ -364,6 +384,12 @@ def main():
     commands.add_parser("doctor", help="check local runtime, git, settings, and optional CLIs").set_defaults(run=cmd_doctor)
     commands.add_parser("status", help="show current stage, completed gates, open findings and next stage file").set_defaults(run=cmd_status)
     commands.add_parser("summary", help="show concise run telemetry for the active .flow session").set_defaults(run=cmd_summary)
+    hooks = commands.add_parser("install-hooks", help="install or remove optional PreToolUse guard hooks for Claude Code / Antigravity")
+    hooks.add_argument("--target", choices=("claude", "antigravity", "all"), default="all")
+    hooks.add_argument("--scope", choices=("project", "user"), default="project")
+    hooks.add_argument("--dry-run", action="store_true", help="preview merged hook config without writing files")
+    hooks.add_argument("--uninstall", action="store_true", help="remove triplepstack guard hook entries")
+    hooks.set_defaults(run=cmd_install_hooks)
     ticket = commands.add_parser("ticket", help="recognise a Jira, Linear or GitHub ticket and say how to read it")
     ticket.add_argument("ticket", nargs="+", help="a key such as ABC-123 or '#12', or a link")
     ticket.set_defaults(run=cmd_ticket)

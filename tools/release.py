@@ -75,6 +75,16 @@ def problems(tag=""):
             found.append(f"{page.relative_to(ROOT)} says {other}, expected {version}")
     if not LICENSE.exists():
         found.append("LICENSE file is missing")
+    if not (FLOW_SKILL / "scripts/guard.py").is_file():
+        found.append("skills/triplepstack-flow/scripts/guard.py is missing")
+    triggers = ROOT / "evals/triggers.json"
+    if not triggers.is_file():
+        found.append("evals/triggers.json is missing")
+    else:
+        try:
+            json.loads(triggers.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            found.append(f"evals/triggers.json is not valid JSON: {error}")
     for legacy in ("install.sh", "scripts/install.sh"):
         if (ROOT / legacy).exists():
             found.append(f"legacy installer '{legacy}' should not exist (install is npx-only)")

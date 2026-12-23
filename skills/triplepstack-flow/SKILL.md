@@ -2,7 +2,7 @@
 name: triplepstack-flow
 description: Script-verified delivery flow from a request or a Jira, Linear or GitHub ticket to a proven, reviewed draft PR. Use when implementing a ticket, shipping a code change to a PR, fixing a bug test-first, planning a change, or reviewing a branch.
 license: MIT
-compatibility: Requires git and Python 3.9+ (optional gh, glab, claude, codex, or tracker MCP).
+compatibility: Requires git and Python 3.9+ (optional gh, glab, acli, claude, codex, or tracker MCP).
 metadata:
   version: "0.2.1"
 ---
@@ -46,7 +46,7 @@ If the user skips a stage, do as they say. If that leaves a risky change without
 
 `flow check <refine|plan|proof|fix|audit|pr>` ends the stage of that name, for the stages chosen in this run. A gate is passed when it prints READY. Otherwise fix the cause it names and run it again.
 
-Record proof only through `flow run`, and update review findings only through `flow mark <ID> <fixed|rejected|skipped> --note "<proof>"`. `.flow/proof.json`, `.flow/findings.json`, and `.flow/baseline.json` are written by the script alone; never downgrade `kind`, `checks`, `risk`, `size`, `stages`, or `tickets` in `brief.json` after `flow start`.
+Record proof only through `flow run`, and update review findings only through `flow mark <ID> <fixed|rejected|skipped> --note "<proof>"`. `.flow/proof.json`, `.flow/findings.json`, and `.flow/baseline.json` are written by the script alone; never downgrade `kind`, `checks`, `risk`, `size`, `stages`, or `tickets` in `brief.json` after `flow start`. For hard harness-level enforcement in Claude Code or Antigravity, the user can opt in with `flow install-hooks`.
 
 ## Anti-rationalization
 

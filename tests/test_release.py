@@ -80,7 +80,11 @@ class Release(Copy):
         # Drift between shared issues.py copies is caught.
         (self.repo / "skills/triplepstack-greenfield/scripts/issues.py").write_text("# drifted\n")
         self.assertIn("shared file 'scripts/issues.py' differs", self.release("check").stdout)
-        # Missing native agent or legacy install.sh is caught.
+        # Missing agentskills.io frontmatter fields, broken triggers.json, missing native agent, or legacy install.sh are caught.
+        self.edit("skills/triplepstack-migration/SKILL.md", "license: MIT\n", "")
+        self.assertIn("missing 'license:'", self.release("check").stdout)
+        (self.repo / "evals/triggers.json").write_text("{bad json\n")
+        self.assertIn("evals/triggers.json is not valid JSON", self.release("check").stdout)
         (self.repo / "agents/triplepstack-reviewer.md").unlink()
         (self.repo / "install.sh").write_text("#!/bin/sh\n")
         out2 = self.release("check").stdout

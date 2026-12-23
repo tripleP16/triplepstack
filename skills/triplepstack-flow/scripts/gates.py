@@ -1,6 +1,7 @@
 """Stage gate verification logic for triplepstack-flow."""
 import math
 import re
+import shlex
 import sys
 
 from git_ops import (
@@ -9,6 +10,7 @@ from git_ops import (
     TEST_FILE,
     TOPICS,
     base_commit,
+    cached_tree,
     changed_files,
     chosen_stages,
     git,
@@ -44,6 +46,36 @@ NOOP_CMD = re.compile(
     r"|^\s*node\s+(?:-\S+\s+)*-e\s+['\"]\s*(?:process\.exit\s*\(\s*0?\s*\))?\s*;?\s*['\"]\s*$"
     r"|^\s*(?:ba|z|da)?sh\s+(?:-\S+\s+)*-c\s+['\"]\s*(?:(?:(?:/usr)?/bin/)?true|:|exit\s+0)\s*['\"]\s*$"
 )
+_WRAPPER_PREFIX = re.compile(r"^(?:[A-Za-z_]\w*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+|(?:(?:/usr)?/bin/)?(?:env|command)\s+)+")
+_TRIVIAL_PYTHON = re.compile(r"^\s*(?:pass|0|None|True|\.\.\.|(?:sys\.)?exit\s*\(\s*0?\s*\))?\s*$")
+
+
+def is_noop_cmd(command):
+    """Whether a recorded check command is a no-op stub (including chained or wrapped stubs)."""
+    text = str(command or "").strip()
+    if not text:
+        return True
+    stripped = _WRAPPER_PREFIX.sub("", text).strip()
+    if NOOP_CMD.search(stripped):
+        return True
+    try:
+        tokens = shlex.split(stripped)
+    except ValueError:
+        return False
+    while tokens and (re.fullmatch(r"[A-Za-z_]\w*=.*", tokens[0]) or tokens[0] in ("env", "/usr/bin/env", "command")):
+        tokens.pop(0)
+    if not tokens:
+        return True
+    prog = tokens[0].rsplit("/", 1)[-1]
+    if prog in ("sh", "bash", "zsh", "dash") and len(tokens) >= 3 and tokens[1] in ("-c", "-lc"):
+        return is_noop_cmd(tokens[2])
+    if prog in ("python", "python3") or re.fullmatch(r"python3\.\d+", prog):
+        idx = 1
+        while idx < len(tokens) and tokens[idx].startswith("-") and tokens[idx] != "-c":
+            idx += 1
+        if idx + 1 < len(tokens) and tokens[idx] == "-c":
+            return bool(_TRIVIAL_PYTHON.fullmatch(tokens[idx + 1]))
+    return False
 # Output of a run that failed before any test could pass or fail: nothing collected, or the code did not load or build.
 # Such a failure proves nothing about the bug or the break, so it never counts as a repro or a caught mutation.
 # Patterns are anchored to the start of a line where a test's own failure message could repeat the words.
@@ -218,7 +250,7 @@ def gate_proof(root):
         run = latest(runs, kind)
         if not run:
             problems.append(f"no recorded {kind} run")
-        elif NOOP_CMD.search(str(run.get("command") or "")):
+        elif is_noop_cmd(run.get("command")):
             problems.append(f"{kind} ran a no-op command '{run.get('command')}' (proof {run['n']}): run the real project check")
         elif run["exit"]:
             problems.append(f"{kind} failed (proof {run['n']})")
@@ -255,7 +287,7 @@ def gate_proof(root):
         before, after = latest(runs, "perf-before"), latest(runs, "perf-after")
         if not before or not after:
             problems.append("performance target set, but perf-before or perf-after is missing")
-        elif NOOP_CMD.search(str(before.get("command") or "")) or NOOP_CMD.search(str(after.get("command") or "")):
+        elif is_noop_cmd(before.get("command")) or is_noop_cmd(after.get("command")):
             problems.append("perf runs cannot use a no-op command: run the real benchmark command")
         elif before["exit"] or after["exit"]:
             problems.append("perf runs must exit 0 on both perf-before and perf-after")
@@ -419,35 +451,36 @@ GATES = {"refine": gate_refine, "plan": gate_plan, "proof": gate_proof, "fix": g
 
 def cmd_check(args):
     root = repo_root()
-    problems = list(dict.fromkeys(GATES[args.gate](root)))
-    if args.gate in ("refine", "plan"):
-        settled = {i.get("topic") for i in load(root, "brief.json").get("checklist", []) if i.get("status") in ("known", "decided")}
-        print(f"settled: {len(settled & set(TOPICS))} of {len(TOPICS)} topics, the rest are assumed or open")
-    if args.gate == "proof":
-        left, kept = spots(root, load(root, "brief.json"))
-        for hit in kept:
-            print(f"kept on purpose, so tell the user: {hit['file']}:{hit['line']} {hit['id']} ({hit['reason']})")
-        for hit in left if settings(root)["antipatterns"] == "tell" else []:
-            print(f"known antipatterns, so tell the user: {hit['file']}:{hit['line']} {hit['id']}: {hit['say']}")
-    if args.gate == "pr":
-        brief = load(root, "brief.json")
-        left_out = [s for s in ("proof", "review", "audit") if s not in chosen_stages(brief)]
-        for name, reason in (brief.get("dropped") or {}).items():
-            print(f"ticket criterion {name} is not part of this change, so tell the user: {reason}")
-        if left_out:
-            print("left out by choice, so tell the user:", ", ".join(left_out))
-        if brief.get("risk") and "review" in left_out:
-            print("this change is risky and nobody reviewed it: say so clearly")
-    if args.gate in ("audit", "pr"):
-        tree = snapshot_tree(root)
-        if audit_round_closed(root, tree):
-            print("the fixes after the last audit round were proven by the checks but not audited again, so tell the user")
-        elif args.gate == "pr" and round_closed(root, tree, "review"):
-            print("the fixes after the last review round were proven by the checks but not reviewed again, so tell the user")
-        reviews = load(root, "findings.json", {"reviews": []}).get("reviews", [])
-        recorded = sorted({f"{r.get('mode')} by {r.get('reviewer')}" for r in reviews if r.get("via") == "recorded"})
-        if recorded:
-            print("handed in by the agent, not run by flow, so tell the user the script could not confirm them:", ", ".join(recorded))
+    with cached_tree():
+        problems = list(dict.fromkeys(GATES[args.gate](root)))
+        if args.gate in ("refine", "plan"):
+            settled = {i.get("topic") for i in load(root, "brief.json").get("checklist", []) if i.get("status") in ("known", "decided")}
+            print(f"settled: {len(settled & set(TOPICS))} of {len(TOPICS)} topics, the rest are assumed or open")
+        if args.gate == "proof":
+            left, kept = spots(root, load(root, "brief.json"))
+            for hit in kept:
+                print(f"kept on purpose, so tell the user: {hit['file']}:{hit['line']} {hit['id']} ({hit['reason']})")
+            for hit in left if settings(root)["antipatterns"] == "tell" else []:
+                print(f"known antipatterns, so tell the user: {hit['file']}:{hit['line']} {hit['id']}: {hit['say']}")
+        if args.gate == "pr":
+            brief = load(root, "brief.json")
+            left_out = [s for s in ("proof", "review", "audit") if s not in chosen_stages(brief)]
+            for name, reason in (brief.get("dropped") or {}).items():
+                print(f"ticket criterion {name} is not part of this change, so tell the user: {reason}")
+            if left_out:
+                print("left out by choice, so tell the user:", ", ".join(left_out))
+            if brief.get("risk") and "review" in left_out:
+                print("this change is risky and nobody reviewed it: say so clearly")
+        if args.gate in ("audit", "pr"):
+            tree = snapshot_tree(root)
+            if audit_round_closed(root, tree):
+                print("the fixes after the last audit round were proven by the checks but not audited again, so tell the user")
+            elif args.gate == "pr" and round_closed(root, tree, "review"):
+                print("the fixes after the last review round were proven by the checks but not reviewed again, so tell the user")
+            reviews = load(root, "findings.json", {"reviews": []}).get("reviews", [])
+            recorded = sorted({f"{r.get('mode')} by {r.get('reviewer')}" for r in reviews if r.get("via") == "recorded"})
+            if recorded:
+                print("handed in by the agent, not run by flow, so tell the user the script could not confirm them:", ", ".join(recorded))
     if problems:
         print(f"NOT READY: {args.gate}")
         print("\n".join(f"- {p}" for p in problems))

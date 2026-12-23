@@ -1,4 +1,5 @@
 """Git, state, settings, stack, and diff primitives for triplepstack-flow."""
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -48,8 +49,31 @@ TOPICS = ("goal", "done-when", "out-of-scope", "edge-cases", "data-contracts", "
 # Django keeps tests in tests.py, Swift in Tests/, so the names are matched without case and with or without the s.
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|integration_test)/|[._-](tests?|spec)\.|(^|/)tests?(_[^/]+)?\.[^/]+$|(^|/)test_[^/]+$|_test\.", re.I)
 NOISE_FILE = re.compile(r"(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|[^/]+\.lock|go\.sum)$|\.snap$|\.g\.dart$")
-SECRET_FILE = re.compile(r"(?:^|/)(?:\.env(?:\.[^/]+)?|[^/]+\.(?:pem|key|p12|pfx))$", re.I)
+SECRET_FILE = re.compile(
+    r"(?:^|/)(?:"
+    r"\.env(?:\.[^/]+)?"
+    r"|\.(?:npmrc|pypirc|netrc)"
+    r"|id_(?:rsa|ed25519|ecdsa|dsa)"
+    r"|[^/]*(?:credentials|service[-_]?account)[^/]*\.json"
+    r"|secrets?\.(?:ya?ml|json)"
+    r"|[^/]+\.(?:pem|key|p12|pfx|jks|keystore)"
+    r")$",
+    re.I,
+)
 VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
+_TREE_CACHE = None
+
+
+@contextmanager
+def cached_tree():
+    """Reuse snapshot_tree() hashes across read-only checks within one CLI command."""
+    global _TREE_CACHE
+    prev = _TREE_CACHE
+    _TREE_CACHE = {} if prev is None else prev
+    try:
+        yield
+    finally:
+        _TREE_CACHE = prev
 
 
 def die(message):
@@ -186,6 +210,10 @@ def chosen_stages(brief):
 
 def snapshot_tree(root):
     """Hash of tracked and new files as they are now, excluding secret files and without touching the user's index."""
+    if _TREE_CACHE is not None:
+        key = str(root)
+        if key in _TREE_CACHE:
+            return _TREE_CACHE[key]
     state_dir(root)
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
@@ -201,7 +229,10 @@ def snapshot_tree(root):
         secrets = [p for p in staged if p and SECRET_FILE.search(p)]
         if secrets:
             git("rm", "--cached", "-q", "--", *secrets, cwd=root, env=env)
-        return git("write-tree", cwd=root, env=env)
+        tree = git("write-tree", cwd=root, env=env)
+    if _TREE_CACHE is not None:
+        _TREE_CACHE[str(root)] = tree
+    return tree
 
 
 def base_commit(root, brief):
