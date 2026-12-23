@@ -4,6 +4,41 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ## [Unreleased]
 
+### Fixed
+
+- A run from a ticket starts once. The skill used to run `flow start` inside the ticket stage and again in Start, and the second one moved `.flow/ticket.md` and the criteria into `.flow/old/`, so the ticket check failed later. The ticket stage now has a Read part before `flow start` and a Record part after it, and `flow start` says when it set aside a ticket copy.
+- The fresh-subagent review and audit see the whole change. The stage files asked for "the current git diff", which is empty once the work is committed and misses new files. `flow prompt review|audit` now writes the same prompt `flow review` sends, with the reply schema and the fenced diff from the base.
+- The refine stage ends with `flow check refine`, and keeps the `from` link from each `done_when` item to its ticket criterion.
+- Explore allows the one edit it asks for: a new failing test that reproduces a bug.
+- The skill no longer says to always stop at the plan, which the `stops` setting can turn off.
+- The guard hook catches more ways to write `.flow/proof.json` or `.flow/findings.json`: paths such as `.flow/./proof.json` or `sub/../.flow/proof.json`, quoted paths, `truncate`, `dd of=`, `sponge`, `ln`, Python `open(..., 'r+')` and Node `writeFileSync`.
+- The guard hook asks before `git push`, `gh pr create` and `export --go` also when the command starts with spaces, sits on a later line, has a `FOO=1` prefix or an `env` or `command` wrapper, runs in `( )`, uses a quoted `-C 'my repo'`, or runs Python with `-B`. A hook input that is not a JSON object no longer crashes it.
+- `flow spots` finds `@ts-ignore`, `@ts-nocheck` and Dart `// ignore:` on a line of their own. Before, every line that starts with a comment was skipped, so these never fired.
+- A string such as `"src/*"` no longer hides the code after it from `flow spots` until a later `*/`.
+- A broken `node_modules/<package>/package.json` no longer stops `flow stack`. It falls back to the lockfile.
+- Running the tests again after undoing the deliberate break no longer makes `flow check proof` call the break out of date.
+- With `max_rounds` above 2, a `blocker` or `hard` finding from a later review round needs a review after that round. Before, an earlier round counted.
+- `/usr/bin/true` and `/bin/true` count as no-op checks, like `true`.
+- `flow run` with unbalanced quotes, and `flow record-review --file` or `flow review --flavor` with a missing file, stop with a message instead of a traceback.
+- The `.flow` files are written as UTF-8 and replaced in one step, so a goal or ticket with accents works under a non-UTF-8 locale, such as on Windows.
+- `mig check` no longer accepts a path in `files` that points outside the old project, such as `../secret.txt`.
+- `green` says when `map.json` does not have the shape of `map.md`, and both exports say when `export.json` is not valid JSON, instead of a traceback.
+- The A/B eval records `tests_weakened`, which its README promised, and counts new files in `changed_lines`.
+- The live eval workflow fails when the eval fails. GitHub's default shell has no `pipefail`, so `| tee` hid the exit code.
+- The installer leaves out `__pycache__` and `.DS_Store`.
+- `tools/release.py check` also checks that both `hooks.json` files are valid JSON, that `hooks/guard.py` is there, and that the README's check counts per stack match the rule files.
+
+### Added
+
+- The Jira and Linear setup lines say how to connect in Antigravity.
+
+### Changed
+
+- Skill descriptions name the cases each skill handles. `triplepstack-flow` no longer says "non-trivial", since it has a small mode.
+- Greenfield and migration save each answer as it comes, so a stopped interview can go on from the map.
+- The migration explore subagent gets the old project's path and its flow's entries. Caveat, bug and security are defined where findings get their kind.
+- Limits in the stage files name their setting (`small_lines`, `max_parallel`, `max_rounds`) instead of repeating its default as a rule.
+
 ## [0.2.1] - 2026-12-23
 
 ### Fixed
@@ -87,6 +122,7 @@ The first public version. It was called `prod-flow` before.
 - Live reviews by the three providers, opening a real pull request, and creating real tickets in Jira and Linear.
 - The Dart and Flutter advice comes from the official docs and source code. No Dart or Flutter tool was run.
 
-[Unreleased]: https://github.com/tripleP16/triplepstack/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/tripleP16/triplepstack/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/tripleP16/triplepstack/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/tripleP16/triplepstack/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tripleP16/triplepstack/releases/tag/v0.1.0

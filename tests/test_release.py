@@ -37,7 +37,11 @@ class Copy(unittest.TestCase):
         self.save()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        shutil.rmtree(self.tmp.name, ignore_errors=True)
+        try:
+            self.tmp.cleanup()
+        except OSError:
+            pass
 
     def git(self, *args):
         done = run("git", *args, cwd=self.repo)
@@ -80,6 +84,9 @@ class Release(Copy):
         # Drift between shared issues.py copies is caught.
         (self.repo / "skills/triplepstack-greenfield/scripts/issues.py").write_text("# drifted\n")
         self.assertIn("shared file 'scripts/issues.py' differs", self.release("check").stdout)
+        # Invalid hooks.json is caught.
+        (self.repo / "hooks.json").write_text("{broken")
+        self.assertIn("hooks.json is not valid JSON", self.release("check").stdout)
 
     def test_new_version(self):
         old = self.version()
@@ -134,11 +141,14 @@ class Install(Copy):
         return sorted(p.parent.relative_to(self.home).as_posix() for p in self.home.rglob("SKILL.md") if "backup" not in p.parts)
 
     def test_first_time_and_update(self):
+        (self.repo / "skills/triplepstack-flow/scripts/__pycache__").mkdir(exist_ok=True)
+        (self.repo / "skills/triplepstack-flow/scripts/__pycache__/stale.pyc").write_text("x")
         expected = sorted(
             [*(f"{root}/skills/{s}" for root in (".agents", ".claude") for s in SKILLS), *(f".gemini/config/plugins/triplepstack/skills/{s}" for s in SKILLS)]
         )
         self.assertIn(f"triplepstack {self.version()} installed", self.install())
         self.assertEqual(self.skills(), expected)
+        self.assertEqual([p for p in self.home.rglob("__pycache__") if "backup" not in p.parts], [])
         self.assertTrue((self.home / ".triplepstack/hooks/guard.py").is_file())
         self.assertTrue((self.home / ".gemini/config/plugins/triplepstack/plugin.json").is_file())
         self.assertTrue((self.home / ".gemini/config/plugins/triplepstack/hooks.json").is_file())

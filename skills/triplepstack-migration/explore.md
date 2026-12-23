@@ -7,7 +7,7 @@
    - `TODO`, `FIXME` and `HACK` comments, database triggers and constraints, configuration, scheduled jobs.
    - Known bugs in their tracker, if the user points you to it.
 3. **Split the flow into features.** A feature is something a person can do and check alone. Write down its rules, each with the code it comes from and an example: "49.99 pays 4.95, 50.00 pays nothing".
-4. **Go through every topic.** In `looked`, name the findings, or say in a few words what you checked:
+4. **Go through every topic.** Each finding is one of three kinds. A **caveat** works, but not as anyone would guess. A **bug** does something nobody wants. A **security** finding is something someone could use to do harm. In `looked`, name the findings, or say in a few words what you checked:
 
 | Topic | Look for |
 |---|---|
@@ -27,4 +27,3 @@
 5. **Try to prove each bug,** with a test or a run on a safe copy. In one study, about one in five bugs that an AI reported was not real. Mark it `ran` when you saw it happen, `read` when you only read it, `user` when they told you.
 6. **Look once more for what is missing,** in the longest file and the deepest nested conditions, where rules hide best. For a flow with money, access or data that can be lost, offer a second look by a fresh agent or another tool. Give it the files and your list, and ask only for what is not on it.
 
-Caveat: it works, but not as anyone would guess. Bug: it does something nobody wants. Security: someone could use it to do harm.

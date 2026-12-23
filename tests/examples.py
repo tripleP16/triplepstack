@@ -8,7 +8,12 @@ EXAMPLES = {
         ["const x = y as any", "f(x as unknown as Foo)", "let a: any = 1", "function g(b: any) {}", "new Map<any>()"],
         ["const company: anyOf = 1", "// many things: any order", "const anything = 1", "type A = 'any'"],
     ),
-    "typescript/ts-ignore": ("src/a.ts", None, ["x() // @ts-ignore"], ["x() // @ts-expect-error the types of lib are wrong"]),
+    "typescript/ts-ignore": (
+        "src/a.ts",
+        None,
+        ["x() // @ts-ignore", "// @ts-ignore\nx()", "// @ts-nocheck", "/* @ts-ignore */\nx()"],
+        ["x() // @ts-expect-error the types of lib are wrong"],
+    ),
     "typescript/async-foreach": (
         "src/a.ts",
         None,
@@ -202,7 +207,12 @@ EXAMPLES = {
         ["  void load() async {", "static void save(int a) async =>"],
         ["  Future<void> load() async {", "void main() async {", "  void _onTap() async {", "void onPressed() async {", "void load() {"],
     ),
-    "dart/ignored-lint": ("lib/a.dart", None, ["x(); // ignore: avoid_print"], ["x(); // we ignore the rest"]),
+    "dart/ignored-lint": (
+        "lib/a.dart",
+        None,
+        ["x(); // ignore: avoid_print", "// ignore: avoid_print\nx();", "// ignore_for_file: unused_import"],
+        ["x(); // we ignore the rest"],
+    ),
     "flutter/future-in-build": (
         "lib/a.dart",
         None,

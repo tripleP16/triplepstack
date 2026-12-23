@@ -47,6 +47,15 @@ class Ticket(Flex):
         self.assertIn("ABC-12: jira", self.one("abc-12").stdout)
         self.assertIn("ABC-12: linear", self.one("https://linear.app/a/issue/ABC-12").stdout)
 
+    def test_second_start_says_where_the_ticket_copy_went(self):
+        r = self.begin()
+        self.assertIn("Record part of", r.stdout)
+        self.copy()
+        r = self.begin()
+        self.assertIn("it held a .flow/ticket.md", r.stdout)
+        self.assertFalse((self.r / ".flow/ticket.md").exists())
+        self.assertIn("Read part of", self.one("ABC-12").stdout)
+
     def test_not_a_ticket(self):
         for text in (
             "fix the login",

@@ -71,7 +71,7 @@ All three skills support automatic discovery when relevant, or explicit invocati
 | `triplepstack-greenfield` | Interviews you, maps flows, writes stories, exports issues |
 | `triplepstack-migration` | Audits an old codebase, quotes every rule/bug, writes specs, exports issues |
 
-By default, Review and Audit use a **fresh read-only subagent** on your current provider (`flow record-review`)—no extra vendor subscriptions required. Cross-provider reviews (`flow review claude|codex`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo and no `.env`/key files) whenever configured or installed.
+By default, Review and Audit use a **fresh read-only subagent** on your current provider—no extra vendor subscriptions required. `flow prompt review|audit` writes the exact prompt a CLI reviewer would get (guide, goal, schema and the full diff from the base), and `flow record-review` stores the subagent's reply. Cross-provider reviews (`flow review claude|codex`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo and no `.env`/key files) whenever configured or installed.
 
 ## Stacks
 
@@ -101,6 +101,9 @@ Put overrides in `~/.triplepstack/settings.json` (global) or `.triplepstack/sett
 |---|---|---|
 | `must_fix` | `blocker, hard, medium, soft` | Findings that must be fixed or proven false |
 | `could_share` | `0.0` | Share of optional `could` findings required (`0.0` = optional) |
+| `small_lines` | `50` | Most changed lines, outside tests, for the `small` mode |
+| `max_rounds` | `2` | Review rounds and audit rounds allowed before the user decides |
+| `break_tests` | `full` | When a mutation run must catch a deliberate break: `always`, `full` (not in `small`), `never` |
 | `antipatterns` | `tell` | `tell` reports advisory regex hits; `must_fix` blocks proof gate |
 | `stops` | `plan, pr` | Mandatory human stops (`pr` cannot be removed) |
 | `review`, `audit` | `[]` (fresh subagent) | Optional cross-provider CLIs: `claude`, `codex` |

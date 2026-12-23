@@ -226,7 +226,10 @@ def main():
     export = Export(Stories()).add_commands(commands)
     export.add_argument("--parent", default="", help="key of an epic or issue to put them under")
     args = parser.parse_args()
-    args.run(args)
+    try:
+        args.run(args)
+    except (AttributeError, KeyError, TypeError) as error:
+        die(f"the map does not have the shape of map.md ({type(error).__name__}: {error})")
 
 
 if __name__ == "__main__":

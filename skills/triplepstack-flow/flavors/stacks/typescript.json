@@ -11,6 +11,7 @@
   "id": "ts-ignore",
   "files": "*.ts *.tsx *.mts *.cts *.vue",
   "bad": "@ts-(?:ignore|nocheck)\\b",
+  "in_comments": true,
   "say": "Hides every error here, also future ones. Fix it, or use @ts-expect-error with the reason."
  },
  {

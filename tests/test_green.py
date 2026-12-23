@@ -407,6 +407,20 @@ class Green(unittest.TestCase):
         out = subprocess.run([sys.executable, str(SKILL.parent / "triplepstack-flow/scripts/flow.py"), "ticket", url], cwd=w, capture_output=True, text=True).stdout
         self.assertIn("#7: github", out)
 
+    def test_wrong_shape_and_corrupt_export(self):
+        (self.d / ".greenfield").mkdir(exist_ok=True)
+        (self.d / ".greenfield/map.json").write_text('["not-an-object"]')
+        r = self.run_("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("shape of map.md", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.map(full())
+        (self.d / ".greenfield/export.json").write_text("{broken")
+        r2 = self.run_("export", *self.G)
+        self.assertEqual(r2.returncode, 1)
+        self.assertIn("export.json is not valid JSON", r2.stderr)
+        self.assertNotIn("Traceback", r2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@
 
 1. Ask for the project key. Stories and features become a `Story`, and the flows of a migration an `Epic`. If the project names them differently, use `--type`, and `--flow-type` with `mig`.
 2. Look for work items with the same titles first, with the Atlassian connector or `acli jira workitem search --jql 'project = ABC AND summary ~ "words"' --json`. If neither is connected:
+   - Antigravity: add `"atlassian": {"url": "https://mcp.atlassian.com/v2/mcp"}` under `mcpServers` in `~/.gemini/config/mcp_config.json`, or install an Atlassian plugin from the Agent Marketplace if it lists one
    - Claude: `claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp`, then `/mcp` to sign in
    - Codex: `codex mcp add atlassian --url https://mcp.atlassian.com/v2/mcp`
 3. `<cmd> export --to jira --where ABC` changes nothing. It prints the list and a code. Show it and wait for a yes.
