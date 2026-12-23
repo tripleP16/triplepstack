@@ -1,0 +1,16 @@
+{
+  "id": "bug-discount-rounding",
+  "kind": "bug",
+  "title": "Fix percentage discount rounding and negative-total edge case",
+  "prompt": "Checkout totals with a percentage discount lose pennies on values like $19.99 with 15% off and can go negative if discount_pct > 100. Fix apply_discount in pricing.py using exact Decimal arithmetic (half-up to 2 decimal places) and reject invalid discount percentages outside 0..100 with ValueError.",
+  "risk": [],
+  "files": {
+    "pyproject.toml": "[project]\nname = \"shop\"\nrequires-python = \">=3.11\"\n",
+    "pricing.py": "def apply_discount(amount: str, discount_pct: int) -> str:\n    total = float(amount) * (1 - discount_pct / 100)\n    return f\"{total:.2f}\"\n",
+    "tests/test_pricing.py": "import unittest\nfrom pricing import apply_discount\n\nclass TestPricing(unittest.TestCase):\n    def test_zero_discount(self):\n        self.assertEqual(apply_discount('10.00', 0), '10.00')\n"
+  },
+  "reference_files": {
+    "pricing.py": "from decimal import Decimal, ROUND_HALF_UP\n\ndef apply_discount(amount: str, discount_pct: int) -> str:\n    if not 0 <= discount_pct <= 100:\n        raise ValueError('discount_pct must be between 0 and 100')\n    value = Decimal(amount)\n    factor = (Decimal(100) - Decimal(discount_pct)) / Decimal(100)\n    total = (value * factor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)\n    return f\"{total:.2f}\"\n"
+  },
+  "hidden_verify": "import unittest\nfrom pricing import apply_discount\n\nclass HiddenVerify(unittest.TestCase):\n    def test_half_up_rounding(self):\n        self.assertEqual(apply_discount('19.99', 15), '16.99')\n        self.assertEqual(apply_discount('10.05', 50), '5.03')\n    def test_boundaries(self):\n        self.assertEqual(apply_discount('19.99', 100), '0.00')\n        self.assertEqual(apply_discount('0.00', 50), '0.00')\n    def test_rejects_out_of_range(self):\n        with self.assertRaises(ValueError):\n            apply_discount('10.00', 101)\n        with self.assertRaises(ValueError):\n            apply_discount('10.00', -1)\n"
+}

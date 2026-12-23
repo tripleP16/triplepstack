@@ -1,57 +1,74 @@
 # triplepstack
 
-One skill for **Claude Code, Codex and Gemini**. It takes a change from an idea, a ticket or an old project to a proven, reviewed pull request.
+Three modular, script-verified skills for **Claude Code, Codex, and Gemini**—plus a tamper-resistant `PreToolUse` hook and an empirical A/B eval harness.
 
-The agent does the work. A script checks it: tests must really run, findings must really be fixed, and quotes from the code must really exist.
+The agent does the work. Deterministic scripts check it: real tests must pass on the exact current git tree, findings must be proven fixed after code changes, and migration quotes must exist at `file:line`.
 
 ```mermaid
 flowchart LR
-  I[Idea] -->|greenfield| T[Tickets]
-  O[Old project] -->|migration| T
-  T --> E[Explore] --> R[Refine] --> P[Plan] --> B[Implement] --> F[Proof] --> V[Review] --> X[Fix] --> A[Audit] --> M[Pull request]
+  I[Idea] -->|triplepstack-greenfield| T[Tickets]
+  O[Old project] -->|triplepstack-migration| T
+  T -->|triplepstack-flow| E[Explore] --> R[Refine] --> P[Plan] --> B[Implement] --> F[Proof] --> V[Review] --> X[Fix] --> A[Audit] --> M[Pull request]
 ```
+
+## Modular Skills
+
+| Skill | Purpose |
+|---|---|
+| `triplepstack-flow` | 9-stage (or custom subset) delivery workflow from request or Jira/Linear/GitHub ticket to proven, reviewed PR |
+| `triplepstack-greenfield` | Product discovery interview → confirmed flows → verifiable user stories → idempotent tracker export |
+| `triplepstack-migration` | Legacy codebase inventory → code-quoted rules, caveats, bugs & security findings → parity-testable specs & export |
 
 ## Install
 
 You need git and Python 3.9 or newer.
+
+### Option A: `skills.sh` (install all or one skill)
+
+```sh
+npx skills add tripleP16/triplepstack
+```
+
+### Option B: Claude Code Plugin (includes `PreToolUse` guard hook)
+
+This repository includes `.claude-plugin/plugin.json` and `hooks/hooks.json`, which wire the three skills and `hooks/guard.py` automatically in Claude Code.
+
+### Option C: Local script install (Claude Code, Codex, Gemini)
 
 ```sh
 git clone https://github.com/tripleP16/triplepstack.git
 sh triplepstack/install.sh
 ```
 
-This copies the skill to `~/.claude/skills` and `~/.agents/skills`, where Claude Code, Codex and Gemini look. Restart any open session.
+This copies all three skills identically to `~/.claude/skills` and `~/.agents/skills`, backs up any previous monolithic `triplepstack` install to `~/.triplepstack/backup`, and copies the guard hook to `~/.triplepstack/hooks/`. Restart any open session.
 
-To review code with another provider, install and sign in to its command-line tool: `claude`, `codex` or `gemini`. For pull requests, `gh` or `glab`.
+For optional cross-provider code reviews, install and sign in to `claude`, `codex`, or `gemini`. For pull requests, install `gh` or `glab`.
+
+## Tamper-Resistant Guard Hook
+
+`hooks/guard.py` is a zero-dependency `PreToolUse` hook that:
+- **Blocks (`deny`)** direct edits or shell writes to `.flow/proof.json` and `.flow/findings.json` (forcing all proof runs through `flow run` and finding updates through `flow mark` / `flow review` / `flow record-review`).
+- **Requires confirmation (`ask`)** before `git push`, `gh pr create`, `glab mr create`, or `green.py`/`mig.py export --go`.
 
 ## Use
 
-| Tool | How to start it |
+All three skills support automatic discovery when relevant, or explicit invocation:
+
+| Say / invoke | What happens |
 |---|---|
-| Claude Code | `/triplepstack <what you want>` |
-| Codex | `$triplepstack <what you want>` |
-| Gemini | "use triplepstack to ..." |
+| `triplepstack-flow add a coupon field to checkout` | Small, safe changes: implement, proof, PR. Bigger or risky changes: full flow with fresh subagent contexts |
+| `triplepstack-flow ENG-123` or ticket URL | Tracks Jira, Linear, or GitHub acceptance criteria to the PR |
+| `triplepstack-flow ENG-123 only plan` | Runs explore, refine, and plan, then stops |
+| `triplepstack-flow review` | Fresh-context review of your branch (changes nothing) |
+| `triplepstack-flow why does this test fail` | Failing repro first, root cause, minimal fix, proof |
+| `triplepstack-greenfield` | Interviews you, maps flows, writes stories, exports issues |
+| `triplepstack-migration` | Audits an old codebase, quotes every rule/bug, writes specs, exports issues |
 
-It never starts by itself.
-
-| Say | What happens |
-|---|---|
-| `add a coupon field to the checkout` | Small, safe changes: build, prove, pull request. Anything bigger or risky: all nine stages |
-| `ENG-123`, or a ticket link | The same, starting from a Jira, Linear or GitHub ticket. Its acceptance criteria are tracked to the end |
-| `ENG-123 only plan` | Stops after the plan |
-| `review` | Reviews your branch and changes nothing |
-| `why does this test fail` | Finds the cause, fixes it, proves it |
-| `skip audit`, `from proof on` | Any mix of stages |
-| `greenfield` | Interviews you, maps the flows, writes the main user stories, exports them |
-| `migration` | Studies an old project, finds its hidden rules and bugs, writes a spec for each feature, exports them |
-
-It stops and asks before it commits without a plan you approved, pushes, opens a pull request, or writes in a ticket.
-
-**Good to know:** a review sends your change to the provider that reviews it. If your company does not allow that, choose the reviewers in the settings.
+By default, Review and Audit use a **fresh read-only subagent** on your current provider (`flow record-review`)—no extra vendor subscriptions required. Cross-provider reviews (`flow review claude|codex|gemini`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo and no `.env`/key files) whenever configured or installed.
 
 ## Stacks
 
-It reads the versions from your lock files and gives only the advice that fits them. It also checks the lines you changed for 54 known antipatterns. Each one must be fixed, or kept with a reason you will see.
+`flow stack` reads versions from lockfiles and prints only version-matching advice. Native AST linters (`ruff`, `eslint`, `tsc`, `dart analyze`) are primary; `flow spots` runs 54 supplementary advisory checks (`antipatterns: "tell"` by default, opt-in `"must_fix"`).
 
 | Stack | Advice checked up to | Checks |
 |---|---|---|
@@ -63,89 +80,73 @@ It reads the versions from your lock files and gives only the advice that fits t
 | Dart | 3.14 | 4 |
 | Flutter | 3.50 | 10 |
 
-If your project is newer than the advice, it says so and points to the release notes.
-
-**Add your own:** copy [`TEMPLATE.md`](skills/triplepstack/flavors/stacks/TEMPLATE.md) to `~/.triplepstack/flavors/<stack>.md` for all your projects, or to `.triplepstack/flavors/<stack>.md` in one project. A file with the same name replaces the built-in one.
+**Add your own:** copy [`TEMPLATE.md`](skills/triplepstack-flow/flavors/stacks/TEMPLATE.md) to `~/.triplepstack/flavors/<stack>.md` or `.triplepstack/flavors/<stack>.md`.
 
 ## Settings
 
-Put them in `~/.triplepstack/settings.json` for all your projects, or in `.triplepstack/settings.json` in one project, which wins. Write only what you want to change.
+Put overrides in `~/.triplepstack/settings.json` (global) or `.triplepstack/settings.json` (project, wins):
 
 ```json
-{ "tracker": "linear", "review": ["claude", "codex"], "audit": ["gemini"] }
+{ "tracker": "linear", "review": ["claude", "codex"], "audit": ["gemini"], "antipatterns": "must_fix" }
 ```
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `must_fix` | blocker, hard, medium, soft | Findings that must be fixed |
-| `could_share` | `0.6` | Share of the "could fix" findings to fix |
-| `antipatterns` | `must_fix` | `tell` only reports them |
-| `stops` | plan, pr | Where it waits for you. `pr` cannot be removed |
-| `review`, `audit` | chosen by the tool you use | Who reviews: `claude`, `codex`, `gemini` |
-| `tracker` | asks | `linear`, `jira` or `github`, for keys such as `ENG-123` |
-| `ticket_updates` | `ask` | `never` stops it from offering to update tickets |
-| `versions` | read from the project | For example `{"flutter": "3.50"}` |
-| `max_parallel` | `3` | Agents at the same time |
-| `pr_words`, `pr_diagrams` | `200`, `1` | Size limits for the pull request text |
+| `must_fix` | `blocker, hard, medium, soft` | Findings that must be fixed or proven false |
+| `could_share` | `0.0` | Share of optional `could` findings required (`0.0` = optional) |
+| `antipatterns` | `tell` | `tell` reports advisory regex hits; `must_fix` blocks proof gate |
+| `stops` | `plan, pr` | Mandatory human stops (`pr` cannot be removed) |
+| `review`, `audit` | `[]` (fresh subagent) | Optional cross-provider CLIs: `claude`, `codex`, `gemini` |
+| `tracker` | asks | `linear`, `jira`, or `github` for bare keys like `ENG-123` |
+| `ticket_updates` | `ask` | `never` stops offering to update tickets after opening a PR |
+| `versions` | detected from lockfiles | Manual overrides, e.g. `{"flutter": "3.50"}` |
+| `max_parallel` | `3` | Maximum parallel subagents in one group |
+| `pr_words`, `pr_diagrams` | `200`, `1` | Size limits for PR descriptions |
 
 ## Versions
 
-See which one you have:
-
 ```sh
-python3 ~/.agents/skills/triplepstack/scripts/flow.py version
+python3 ~/.agents/skills/triplepstack-flow/scripts/flow.py version
 ```
 
-**Update** to the newest version. Your settings stay, and the old copy goes to `~/.triplepstack/backup`.
+Update:
 
 ```sh
 cd triplepstack && git switch main && git pull && sh install.sh
 ```
 
-**Stay on one version**, or go back to one. Do this in a team, so that everybody works the same way.
+| Number | Changes when |
+|---|---|
+| **Major** 1.x.x | Breaking changes to commands, skill layout, or default gates |
+| **Minor** x.1.x | New skills, stages, stacks, settings, or framework versions |
+| **Patch** x.x.1 | Bug fixes, false-positive fixes, clearer instructions |
+
+## Testing & Empirical Evals
+
+Run unit tests, release consistency checks, and eval fixture dry-runs:
 
 ```sh
-cd triplepstack && git fetch --tags && git switch --detach v0.1.0 && sh install.sh
-```
-
-Every version has its changes in the [changelog](CHANGELOG.md) and its file in the [releases](https://github.com/tripleP16/triplepstack/releases).
-
-What the numbers mean here:
-
-| Number | Changes when | For example |
-|---|---|---|
-| **Major** 1.x.x | Something you use stops working the same way | A command or setting is renamed, or a gate becomes stricter by default |
-| **Minor** x.1.x | There is something new | A new stack, stage or setting, or advice for a new framework version |
-| **Patch** x.x.1 | Something is fixed | A false alarm, a wrong version, a clearer text |
-
-Before 1.0.0, a minor version can also break something. The changelog says so. Version 1.0.0 comes once the whole flow has been used on real work.
-
-## Change it
-
-```sh
+python3 tools/release.py check
 python3 tests/run.py
+python3 evals/run_eval.py --dry-run
 ```
 
-Write what changed under `[Unreleased]` in the changelog. To publish a version:
+Run live provider smoke checks and baseline vs. `triplepstack-flow` A/B benchmarks (see [`evals/README.md`](evals/README.md)):
 
 ```sh
-python3 tools/release.py new 0.2.0
-git push --follow-tags
+python3 evals/run_eval.py --live-review claude
+python3 evals/run_eval.py --provider claude --task all --out evals/results.json
 ```
 
-The first command runs the tests, sets the version, dates the changelog, commits and tags. It stops if anything does not agree. The tag then makes GitHub run the tests again and publish the release with its file.
+## Not tested live yet
 
-## Not tested yet
-
-- Live reviews by the three providers, opening a real pull request, and creating real tickets in Jira and Linear. The tests use stand-ins.
-- The Dart and Flutter advice comes from the official docs and source code. No Dart or Flutter tool was run.
-
-If something goes wrong, please open an issue with the version and what you asked for.
+- Live A/B eval trajectories across `claude`, `codex`, and `gemini`, opening real PRs, and creating real Jira/Linear tickets (automated CI runs unit tests + `evals/run_eval.py --dry-run`; run `--live-review` and `--provider` locally with authenticated CLIs before tagging `1.0.0`).
+- Dart and Flutter advice is derived from official docs and source code without running Dart/Flutter toolchains in CI.
 
 ## Thanks
 
-The ideas come partly from [Matt Pocock's skills](https://github.com/mattpocock/skills), [Addy Osmani's agent-skills](https://github.com/addyosmani/agent-skills) and Lauren Tan's pstack. This is a separate project, and they are not involved in it.
+Ideas were inspired in part by [Matt Pocock's skills](https://github.com/mattpocock/skills), [Addy Osmani's agent-skills](https://github.com/addyosmani/agent-skills), [Jesse Vincent's superpowers](https://github.com/obra/superpowers), and Lauren Tan's pstack. This is an independent project.
 
 ## License
 
-None chosen yet, so all rights are reserved for now.
+[MIT](LICENSE)

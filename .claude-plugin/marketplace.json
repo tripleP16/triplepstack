@@ -1,0 +1,14 @@
+{
+  "name": "triplepstack",
+  "owner": {
+    "name": "tripleP16"
+  },
+  "plugins": [
+    {
+      "name": "triplepstack",
+      "source": ".",
+      "description": "Modular, script-verified engineering skills (flow, greenfield, migration) with tamper-resistant proof hooks.",
+      "version": "0.2.0"
+    }
+  ]
+}

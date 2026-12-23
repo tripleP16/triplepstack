@@ -23,3 +23,4 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python tools/release.py check
       - run: python tests/run.py
+      - run: python evals/run_eval.py --dry-run

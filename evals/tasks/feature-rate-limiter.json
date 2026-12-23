@@ -1,0 +1,16 @@
+{
+  "id": "feature-rate-limiter",
+  "kind": "feature",
+  "title": "Add sliding-window rate limiter with injectable clock",
+  "prompt": "Implement RateLimiter(limit: int, window_seconds: float, clock=time.monotonic) in limiter.py with allow(key: str) -> bool. Reject non-positive limit or window_seconds with ValueError. Events older than or equal to now - window_seconds expire and no longer count against the limit. Keys are tracked independently.",
+  "risk": ["concurrency"],
+  "files": {
+    "pyproject.toml": "[project]\nname = \"limiter\"\nrequires-python = \">=3.11\"\n",
+    "limiter.py": "import time\n\nclass RateLimiter:\n    def __init__(self, limit: int, window_seconds: float, clock=time.monotonic):\n        raise NotImplementedError\n\n    def allow(self, key: str) -> bool:\n        raise NotImplementedError\n",
+    "tests/test_limiter.py": "import unittest\n\nclass TestPlaceholder(unittest.TestCase):\n    def test_import(self):\n        import limiter\n        self.assertTrue(hasattr(limiter, 'RateLimiter'))\n"
+  },
+  "reference_files": {
+    "limiter.py": "from collections import deque\nimport time\n\nclass RateLimiter:\n    def __init__(self, limit: int, window_seconds: float, clock=time.monotonic):\n        if limit <= 0 or window_seconds <= 0:\n            raise ValueError('limit and window_seconds must be positive')\n        self.limit = limit\n        self.window = window_seconds\n        self.clock = clock\n        self._hits: dict[str, deque[float]] = {}\n\n    def allow(self, key: str) -> bool:\n        now = self.clock()\n        cutoff = now - self.window\n        q = self._hits.setdefault(key, deque())\n        while q and q[0] <= cutoff:\n            q.popleft()\n        if len(q) >= self.limit:\n            return False\n        q.append(now)\n        return True\n"
+  },
+  "hidden_verify": "import unittest\nfrom limiter import RateLimiter\n\nclass HiddenVerify(unittest.TestCase):\n    def test_invalid_args(self):\n        for args in ((0, 1.0), (-1, 1.0), (1, 0), (1, -5.0)):\n            with self.assertRaises(ValueError):\n                RateLimiter(*args)\n    def test_sliding_window_and_expiry(self):\n        t = [100.0]\n        rl = RateLimiter(2, 10.0, clock=lambda: t[0])\n        self.assertTrue(rl.allow('a'))\n        t[0] = 104.0\n        self.assertTrue(rl.allow('a'))\n        self.assertFalse(rl.allow('a'))\n        self.assertTrue(rl.allow('b'))\n        t[0] = 110.0\n        self.assertTrue(rl.allow('a'))\n        self.assertFalse(rl.allow('a'))\n"
+}

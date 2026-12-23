@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SKILL = Path(__file__).resolve().parent.parent / "skills/triplepstack"
+SKILL = Path(__file__).resolve().parent.parent / "skills/triplepstack-greenfield"
 GREEN = str(SKILL / "scripts/green.py")
-MAPMD = SKILL / "greenfield/map.md"
+MAPMD = SKILL / "map.md"
 # The help of two real versions of gh, so that the stand-in below refuses options that do not exist.
 NEW, OLD = (str(Path(__file__).parent / f"data/gh-{v}-help.txt") for v in ("2.99", "2.89"))
 FAKE = (
@@ -404,7 +404,7 @@ class Green(unittest.TestCase):
         w = Path(self.t.name) / "w"
         w.mkdir()
         subprocess.run("git init -q -b main && git remote add origin https://github.com/acme/shop.git", shell=True, cwd=w)
-        out = subprocess.run([sys.executable, str(SKILL / "scripts/flow.py"), "ticket", url], cwd=w, capture_output=True, text=True).stdout
+        out = subprocess.run([sys.executable, str(SKILL.parent / "triplepstack-flow/scripts/flow.py"), "ticket", url], cwd=w, capture_output=True, text=True).stdout
         self.assertIn("#7: github", out)
 
 
