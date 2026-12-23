@@ -1,0 +1,64 @@
+name: live-eval
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Provider CLI to test live"
+        required: true
+        type: choice
+        options:
+          - claude
+          - codex
+          - gemini
+      mode:
+        description: "Evaluation mode"
+        required: true
+        type: choice
+        default: live-review
+        options:
+          - live-review
+          - ab
+      task:
+        description: "Task id or 'all' (only used in ab mode)"
+        required: false
+        default: all
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install provider CLI
+        run: |
+          case "${{ inputs.provider }}" in
+            claude) npm install -g @anthropic-ai/claude-code ;;
+            codex)  npm install -g @openai/codex ;;
+            gemini) npm install -g @google/gemini-cli ;;
+          esac
+      - name: Run live evaluation
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ "${{ inputs.mode }}" = "live-review" ]; then
+            python evals/run_eval.py --live-review "${{ inputs.provider }}" | tee eval-result.json
+          else
+            python evals/run_eval.py --provider "${{ inputs.provider }}" --task "${{ inputs.task }}" --out eval-result.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-eval-${{ inputs.provider }}-${{ inputs.mode }}
+          path: eval-result.json
