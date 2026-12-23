@@ -45,10 +45,12 @@ jobs:
             codex)  npm install -g @openai/codex ;;
           esac
       - name: Run live evaluation
+        shell: bash
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
+          set -euo pipefail
           if [ "${{ inputs.mode }}" = "live-review" ]; then
             python evals/run_eval.py --live-review "${{ inputs.provider }}" | tee eval-result.json
           else

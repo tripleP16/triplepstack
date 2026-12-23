@@ -1,6 +1,6 @@
 ---
 name: triplepstack-migration
-description: Reverse-engineers an existing or legacy codebase into code-quoted business rules, verified caveats, bugs, and security findings, and parity-testable migration specs with optional Jira, Linear, or GitHub export. Use when rewriting, auditing, or migrating an old project.
+description: Legacy-code reverse engineering that turns an old codebase into code-quoted business rules, caveats, bugs and security findings, then parity-testable migration specs and optional Jira, Linear or GitHub issues. Use when rewriting, replatforming or migrating an old project, or auditing what legacy code really does.
 metadata:
   version: "0.2.1"
 ---
@@ -25,7 +25,7 @@ Run `mig check`. If there is a map, say in one line where it stopped and go on f
 
 ## 1. Ask
 
-One short question at a time, and only what the code cannot tell you: where the old project is, what it moves to and in which version, why now, who uses it, what must not break, what nobody needs any more, and how to switch over: all at once or flow by flow, and the way back if it goes wrong.
+One short question at a time, and only what the code cannot tell you: where the old project is, what it moves to and in which version, why now, who uses it, what must not break, what nobody needs any more, and how to switch over: all at once or flow by flow, and the way back if it goes wrong. Save each answer into `map.json` as it comes, so a stopped talk can go on from there.
 
 ## 2. Inventory
 
@@ -39,7 +39,7 @@ Play the flows back and ask "What is wrong or missing here?" Set `confirmed` onl
 
 One flow at a time, following `explore.md`. End each with `mig check F1`.
 
-Whenever your tool supports subagents, explore each flow in a fresh isolated subagent (and offer to run three or more flows in parallel). Give each subagent only one flow, `explore.md`, and `map.md`. Each writes only its own `.migration/flows/<ID>.json`.
+Whenever your tool supports subagents, explore each flow in a fresh isolated subagent. With three flows or more, offer to run up to three at a time. Give each subagent only: the path of the old project, its flow and that flow's entries from `map.json`, `explore.md`, and `map.md`. Each writes only its own `.migration/flows/<ID>.json`. Run `mig check <ID>` on each yourself when it returns.
 
 ## 4. Decide
 

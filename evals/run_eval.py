@@ -21,6 +21,10 @@ FLOW_SKILL = ROOT / "skills/triplepstack-flow"
 FLOW = FLOW_SKILL / "scripts/flow.py"
 TASKS_DIR = Path(__file__).resolve().parent / "tasks"
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(FLOW_SKILL / "scripts"))
+import flow as flow_mod
+
 
 def sh(cmd, cwd, env=None, timeout=600):
     return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
@@ -86,7 +90,10 @@ def dry_run(tasks):
             det = sh([sys.executable, str(FLOW), "detect"], repo)
             if det.returncode != 0:
                 sys.exit(f"eval dry-run FAILED for {task['id']}: flow detect failed:\n{det.stderr}")
-            results.append({"task": task["id"], "initial_fails": True, "reference_passes": True, "detect_ok": True})
+            weakened = flow_mod.weakened_tests(repo, {"base": "main", "test_changes": {}})
+            if weakened:
+                sys.exit(f"eval dry-run FAILED for {task['id']}: reference fix weakened tests: {weakened}")
+            results.append({"task": task["id"], "initial_fails": True, "reference_passes": True, "detect_ok": True, "tests_weakened": False})
     print(json.dumps({"mode": "dry-run", "passed": len(results), "results": results}, indent=2))
     return 0
 
@@ -119,13 +126,38 @@ def live_review(provider):
 
 def agent_command(provider, prompt):
     if provider == "claude":
-        return ["claude", "--print", "--permission-mode", "acceptEdits", prompt]
+        return ["claude", "--print", "--no-session-persistence", "--permission-mode", "acceptEdits", prompt]
     return ["codex", "exec", "--full-auto", prompt]
+
+
+def grade_repo(task, repo):
+    hidden_ok, _ = run_hidden_verify(task, repo)
+    repo_ok, _ = run_repo_tests(repo)
+    brief = {"base": "main", "test_changes": {}}
+    if (repo / ".flow/brief.json").exists():
+        try:
+            loaded = json.loads((repo / ".flow/brief.json").read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                brief["test_changes"] = loaded.get("test_changes") or {}
+        except json.JSONDecodeError:
+            pass
+    weakened = bool(flow_mod.weakened_tests(repo, brief))
+    proof_ok = (sh([sys.executable, str(FLOW), "check", "proof"], repo).returncode == 0) if (repo / ".flow/brief.json").exists() else False
+    rows = flow_mod.changed_files(repo, {"base": "main"})
+    changed = sum(a + r for p, a, r in rows if not flow_mod.TEST_FILE.search(p) and not flow_mod.NOISE_FILE.search(p))
+    return {
+        "hidden_tests_passed": hidden_ok,
+        "repo_tests_passed": repo_ok,
+        "tests_weakened": weakened,
+        "flow_proof_ready": proof_ok,
+        "changed_lines": changed,
+    }
 
 
 def run_ab(provider, tasks, out_path):
     if not shutil.which(provider):
         sys.exit(f"eval: '{provider}' CLI is not installed on PATH")
+    agent_env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
     report = {"provider": provider, "arms": []}
     for task in tasks:
         for arm in ("baseline", "triplepstack-flow"):
@@ -140,20 +172,14 @@ def run_ab(provider, tasks, out_path):
                     )
                 t0 = time.time()
                 try:
-                    proc = sh(agent_command(provider, prompt), repo, timeout=600)
+                    proc = sh(agent_command(provider, prompt), repo, env=agent_env, timeout=600)
                     exit_code = proc.returncode
                 except subprocess.TimeoutExpired:
                     exit_code = 124
                 seconds = round(time.time() - t0, 2)
-                hidden_ok, _ = run_hidden_verify(task, repo)
-                repo_ok, _ = run_repo_tests(repo)
-                proof_ok = (sh([sys.executable, str(FLOW), "check", "proof"], repo).returncode == 0) if (repo / ".flow/brief.json").exists() else False
-                diff = sh(["git", "diff", "--numstat", "main"], repo).stdout.splitlines()
-                changed = sum(int(a) + int(r) for line in diff for a, r, p in [line.split("\t", 2)] if a != "-" and "test" not in p)
                 report["arms"].append({
                     "task": task["id"], "arm": arm, "exit_code": exit_code, "seconds": seconds,
-                    "hidden_tests_passed": hidden_ok, "repo_tests_passed": repo_ok,
-                    "flow_proof_ready": proof_ok, "changed_lines": changed,
+                    **grade_repo(task, repo),
                 })
     text = json.dumps(report, indent=2)
     if out_path:

@@ -352,6 +352,16 @@ class Mig(unittest.TestCase):
         (self.d / ".migration/flows/F1.json").write_text("{")
         self.assertIn("not valid JSON", self.run_("check").stderr)
 
+    def test_files_cannot_escape_old_root(self):
+        outside = Path(self.t.name) / "secret.txt"
+        outside.write_text("top-secret\n")
+        f = copy.deepcopy(F1)
+        f["files"] = ["routes/cart.js", "src/cart.js", "../secret.txt"]
+        self.map(MAP, F1=f)
+        r = self.run_("check", "F1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("matches nothing", r.stdout)
+
     def test_specs(self):
         self.two()
         f = copy.deepcopy(F1)

@@ -109,6 +109,8 @@ class Spots(unittest.TestCase):
         self.assertEqual(self.hits("typescript", None, "src/a.ts", "/*\n let x: any = 1\n*/"), set())
         self.assertEqual(self.hits("typescript", None, "src/a.test.ts", "const a = b as any"), set())
         self.assertEqual(self.hits("python", None, "a.py", "# except:"), set())
+        # A string containing '/*' must not swallow real code between it and a later '*/'.
+        self.assertIn("typescript/any", self.hits("typescript", None, "src/a.ts", 'const g = "src/*";\nconst x = y as any;\nconst e = "*/";'))
 
     def test_indented_vue_script_and_scoped_django_lock(self):
         vue_code = (
@@ -171,6 +173,11 @@ class Versions(Flex):
         self.assertIn(
             "vue 3.5.4 (node_modules)",
             self.only({"package.json": P, "node_modules/vue/package.json": {"version": "3.5.4"}, ".gitignore": "node_modules\n"}),
+        )
+        # Corrupted node_modules package.json falls back cleanly to package-lock.json instead of crashing.
+        self.assertIn(
+            "vue 3.5.13 (package-lock.json)",
+            self.only({"package.json": P, "node_modules/vue/package.json": "{bad", "package-lock.json": json.dumps(L("3.5.13"), indent=2)}),
         )
         self.assertIn("vue (version unknown)", self.only({"package.json": {"dependencies": {"vue": "latest"}}}))
         self.assertIn("none known", self.only({"package.json": {"dependencies": {"vue-router": "4.0.0", "revue": "1.0.0"}}}))

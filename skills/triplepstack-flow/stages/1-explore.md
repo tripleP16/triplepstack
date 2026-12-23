@@ -1,8 +1,8 @@
 # 1 Explore
 
-Find what could go wrong before anything is decided. Read only.
+Find what could go wrong before anything is decided. Read only, except a new failing test that reproduces a bug.
 
-Whenever your tool supports subagents, delegate exploration to one or more fresh read-only subagents (up to three in parallel on a large codebase, each with a distinct question) so raw file dumps stay out of the main conversation.
+Whenever your tool supports subagents, delegate exploration to fresh read-only subagents, each with a distinct question (in parallel on a large codebase, up to `max_parallel` in `flow settings`), so raw file dumps stay out of the main conversation. Write the repro yourself.
 
 1. Read the request, the project's rules, the code it touches, the callers of that code, and its tests.
 2. Look for:

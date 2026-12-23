@@ -216,8 +216,11 @@ def check_flow(data, root, flow):
     for pattern in files:
         if pattern.lstrip("./").startswith("*"):
             problems.append(f"{flow['id']}: '{pattern}' in 'files' is too wide. Start with a folder")
-        elif not (root / pattern).is_file() and not any(covers(pattern, n) for n in there):
-            problems.append(f"{flow['id']}: '{pattern}' in 'files' matches nothing")
+        else:
+            candidate = (root / pattern).resolve()
+            in_root = root in candidate.parents and candidate.is_file()
+            if not in_root and not any(covers(pattern, n) for n in there):
+                problems.append(f"{flow['id']}: '{pattern}' in 'files' matches nothing")
     if not ids_ok(features + findings) or not all(str(i["id"]).startswith(prefix) for i in features + findings):
         return problems + [f"in {where} every feature and finding needs its own id that starts with {prefix}"], notes
     entries = {str(e.get("id")) for e in data.get("entries", []) if e.get("flow") == flow["id"]}

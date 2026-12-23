@@ -35,6 +35,8 @@ for target_root in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
         keep "$to" "kept your previous $name copy in"
       fi
       cp -R "$from" "$to"
+      find "$to" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+      find "$to" -type f -name .DS_Store -delete 2>/dev/null || true
     fi
   done
   # Migrate legacy monolithic triplepstack and older pre-split names safely (only if our scripts are present).
@@ -64,6 +66,8 @@ if [ "$repo" != "$agy_to" ]; then
   [ -f "$repo/LICENSE" ] && cp "$repo/LICENSE" "$agy_to/LICENSE"
   for name in $SKILLS; do
     cp -R "$repo/skills/$name" "$agy_to/skills/$name"
+    find "$agy_to/skills/$name" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+    find "$agy_to/skills/$name" -type f -name .DS_Store -delete 2>/dev/null || true
   done
 fi
 

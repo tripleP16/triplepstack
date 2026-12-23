@@ -81,7 +81,12 @@ def npm_version(root, folder, package):
     for here in (folder, *folder.parents):
         installed = read(here / "node_modules" / package / "package.json")
         if installed:
-            return json.loads(installed).get("version"), "node_modules", True
+            try:
+                ver = json.loads(installed).get("version")
+            except json.JSONDecodeError:
+                ver = None
+            if isinstance(ver, str) and ver.strip():
+                return ver.strip(), "node_modules", True
         locks = (("package-lock.json", rf'"node_modules/{name}": \{{\s*"version": "{NUMBER}'),
                  ("pnpm-lock.yaml", rf"^ +'?{name}'?:\n +specifier: [^\n]*\n +version: '?{NUMBER}|^ +'?/?{name}@{NUMBER}"),
                  ("yarn.lock", rf'^"?{name}@[^\n]*:\n +version:? "?{NUMBER}'),
@@ -261,11 +266,14 @@ def mask_comments(text, name, skip_strings=False):
     """Blank block comments (and optionally string literals) while preserving line numbers."""
     suffix = Path(name).suffix.lower()
     if suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".dart", ".vue"):
-        text = re.sub(r"/\*.*?\*/", _blank_preserve_newlines, text, flags=re.S)
         if suffix == ".vue":
             text = re.sub(r"<!--.*?-->", _blank_preserve_newlines, text, flags=re.S)
         if skip_strings:
-            text = re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`', _blank_preserve_newlines, text, flags=re.S)
+            # Single pass so string literals containing '/*' do not eat subsequent code.
+            token = r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`|/\*.*?\*/'
+            text = re.sub(token, _blank_preserve_newlines, text, flags=re.S)
+        else:
+            text = re.sub(r"/\*.*?\*/", _blank_preserve_newlines, text, flags=re.S)
     elif suffix == ".py" and skip_strings:
         text = re.sub(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', _blank_preserve_newlines, text)
     return text
@@ -288,17 +296,25 @@ def find_spots(stacks, root, added):
         if GENERATED.search(name) or re.search(r"GENERATED|@generated|DO NOT (?:EDIT|MODIFY)", "\n".join(rows[:8])):
             continue
         base_text = dedent_vue_scripts(raw) if name.endswith(".vue") else raw
+        masked_cache = {}
         for stack, items in wanted:
             for spot in items:
                 if not any(fnmatch.fnmatch("/" + name, "*/" + glob) for glob in spot["files"].split()):
                     continue
                 if any(fnmatch.fnmatch("/" + name, "*/" + glob) for glob in spot.get("not_in", "").split()):
                     continue
-                scan_text = mask_comments(base_text, name, skip_strings=bool(spot.get("skip_strings")))
-                scan_rows = scan_text.splitlines()
+                in_comments = bool(spot.get("in_comments"))
+                skip_strings = bool(spot.get("skip_strings"))
+                key = (in_comments, skip_strings)
+                if key not in masked_cache:
+                    stext = base_text if in_comments else mask_comments(base_text, name, skip_strings=skip_strings)
+                    masked_cache[key] = (stext, stext.splitlines())
+                scan_text, scan_rows = masked_cache[key]
                 for match in re.finditer(spot["bad"], scan_text, re.M):
                     start, end = scan_text.count("\n", 0, match.start()) + 1, scan_text.count("\n", 0, match.end()) + 1
-                    if not lines & set(range(start, end + 1)) or rows[start - 1].lstrip().startswith(COMMENT):
+                    if not lines & set(range(start, end + 1)):
+                        continue
+                    if not in_comments and rows[start - 1].lstrip().startswith(COMMENT):
                         continue
                     if spot.get("unless") and re.search(spot["unless"], scan_text[match.start():match.end() + 300]):
                         continue

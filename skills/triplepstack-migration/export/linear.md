@@ -3,6 +3,7 @@
 `<cmd>` is `green` for stories and `mig` for migration specs.
 
 1. Use the Linear connector. Tool names change, so look for the ones that list teams, search issues and create an issue. If not connected:
+   - Antigravity: install the Linear plugin from the Agent Marketplace, or add `"linear": {"url": "https://mcp.linear.app/mcp"}` under `mcpServers` in `~/.gemini/config/mcp_config.json`
    - Claude: `claude mcp add --transport http linear https://mcp.linear.app/mcp`, then `/mcp` to sign in
    - Codex: `codex mcp add linear --url https://mcp.linear.app/mcp`
 2. Ask which team, and which project if they use them. Look for issues with the same titles first.

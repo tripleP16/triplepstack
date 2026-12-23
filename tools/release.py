@@ -79,8 +79,23 @@ def problems(tag=""):
             found.append("plugin.json suggestedPrompts must have at most 3 items")
     else:
         found.append("plugin.json is missing")
-    if not AGY_HOOKS_JSON.exists():
+    if AGY_HOOKS_JSON.exists():
+        try:
+            json.loads(AGY_HOOKS_JSON.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            found.append(f"hooks.json is not valid JSON: {error}")
+    else:
         found.append("hooks.json is missing")
+    claude_hooks = ROOT / "hooks/hooks.json"
+    if claude_hooks.exists():
+        try:
+            json.loads(claude_hooks.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            found.append(f"hooks/hooks.json is not valid JSON: {error}")
+    else:
+        found.append("hooks/hooks.json is missing")
+    if not (ROOT / "hooks/guard.py").is_file():
+        found.append("hooks/guard.py is missing")
     if PLUGIN_JSON.exists():
         pv = json.loads(PLUGIN_JSON.read_text(encoding="utf-8")).get("version")
         if pv != version:
@@ -108,7 +123,16 @@ def problems(tag=""):
         if page.stem == "TEMPLATE":
             continue
         checked = re.search(r"^checked: (\S+)$", page.read_text(encoding="utf-8"), re.M).group(1)
-        if not re.search(rf"^\| {page.stem} \| {re.escape(checked)} \|", readme, re.M | re.I):
+        rules_file = page.with_suffix(".json")
+        if rules_file.exists():
+            try:
+                count = len(json.loads(rules_file.read_text(encoding="utf-8")))
+            except json.JSONDecodeError as error:
+                found.append(f"{rules_file.relative_to(ROOT)} is not valid JSON: {error}")
+                continue
+            if not re.search(rf"^\| {page.stem} \| {re.escape(checked)} \| {count} \|", readme, re.M | re.I):
+                found.append(f"README.md does not say that the advice for {page.stem} was checked up to {checked} with {count} checks")
+        elif not re.search(rf"^\| {page.stem} \| {re.escape(checked)} \|", readme, re.M | re.I):
             found.append(f"README.md does not say that the advice for {page.stem} was checked up to {checked}")
     return found
 

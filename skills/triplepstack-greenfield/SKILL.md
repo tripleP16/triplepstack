@@ -1,15 +1,15 @@
 ---
 name: triplepstack-greenfield
-description: Interviews a user to turn a new product idea or rough notes into confirmed user flows, verifiable acceptance-criteria user stories, and idempotent Jira, Linear, or GitHub issues. Use when starting a greenfield project, running a product discovery interview, or drafting initial user stories.
+description: Product discovery interview that turns a new product idea or rough notes into confirmed user flows, testable user stories, and Jira, Linear or GitHub issues. Use when starting a greenfield project, scoping a first version or MVP, or drafting a product's first user stories.
 metadata:
   version: "0.2.1"
 ---
 
 # triplepstack-greenfield: from an idea to the main user stories
 
-You are the interviewer. The user knows what they want, but not everything they have left unsaid. Your job is to get it out of them, not to fill it in. Write no code and choose no technology here.
+You are the interviewer. The user knows what they want, but not everything they have left unsaid. Your job is to get it out of them, not to fill it in. Write no code and choose no technology here: the stack is picked when the first story is built.
 
-`green` below means `python3 <this folder>/scripts/green.py`, run in the project's folder. The answers live in `.greenfield/map.json`.
+`green` below means `python3 <this folder>/scripts/green.py`, run in the project's folder. The answers live in `.greenfield/map.json`. Read `map.md`, next to this file, before the first save, and save each answer as soon as it is clear, so nothing is lost if the talk stops.
 
 ## Start
 
@@ -48,14 +48,14 @@ How to ask:
 
 Take the first-version flows one at a time: what starts it, what the person does and sees at each step, how it ends, and what can go wrong.
 
-Then play it back as numbered steps in their own words and ask "What is wrong or missing here?" Set `confirmed` only after they answer. Save each flow as soon as it is confirmed, so nothing is lost if the talk stops. Read `map.md`, next to this file, before the first save.
+Then play it back as numbered steps in their own words and ask "What is wrong or missing here?" Set `confirmed` only after they answer.
 
 ## 3. Stories
 
 Write only the main ones: those the first version does not work without. Everything else goes in `not_now`.
 
 - A story is something a person can do when it is finished, not a layer such as "create the database".
-- The first story is the thinnest version of the main flow that works from start to end. It includes setting up the project, on the current stable versions, and its first test.
+- The first story is the thinnest version of the main flow that works from start to end. It includes setting up the project, on current stable versions of whatever stack it is built with, and its first test.
 - Each criterion is something a person can see or measure. Turn "fast" or "easy" into a number or an example with the user.
 - Give each thing that can go wrong to a story. It becomes one of its criteria by itself.
 

@@ -56,13 +56,19 @@ def build_order(items):
 class Export:
     def __init__(self, source):
         self.source = source
+        self._gh_help = None
 
     def die(self, message):
         sys.exit(f"{self.source.prog}: {message}")
 
     def load(self):
         path = self.source.folder() / "export.json"
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"places": {}}
+        if not path.exists():
+            return {"places": {}}
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            self.die(f"{path.parent.name}/export.json is not valid JSON: {error}")
 
     def save(self, state):
         write(self.source.folder() / "export.json", json.dumps(state, indent=2) + "\n")
@@ -122,7 +128,9 @@ class Export:
         file.write_text(self.source.text(data, item, keys, now, now["to"] == "jira"), encoding="utf-8")
         options = (["--type", kind] if kind else []) + [part for label in now["label"] for part in ("--label", label)]
         if now["to"] == "github":
-            able = call("gh", "issue", "create", "--help", prog=prog).stdout
+            if self._gh_help is None:
+                self._gh_help = call("gh", "issue", "create", "--help", prog=prog).stdout
+            able = self._gh_help
             needs = [keys[n].lstrip("#") for n in item.get("needs", [])]
             options += ["--parent", parent.lstrip("#")] if parent and (now.get("parent") or "--parent" in able) else []
             options += ["--blocked-by", ",".join(needs)] if needs and "--blocked-by" in able else []

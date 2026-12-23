@@ -14,22 +14,28 @@ Decisions:
 """
 import json
 import os
+import posixpath
 import re
 import sys
 
 PROTECTED = re.compile(r"(?:^|/)\.flow/(?:proof|findings)\.json$")
+_FLOW_STATE = r"['\"]?(?:[^\s'\"`()|&;]*/)?\.flow/(?:\./)*(?:proof|findings)\.json['\"]?"
 PROTECTED_BASH = re.compile(
-    r"(?:>>?\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv|rm|sed\s+-i|perl\s+-i)\b[^;\n]*?)(?:[^\s'\"]*/)?\.flow/(?:proof|findings)\.json\b"
-    r"|open\s*\([^)]*\.flow/(?:proof|findings)\.json[^)]*['\"][wa]"
-    r"|\.flow/(?:proof|findings)\.json['\"][^;\n]*(?:write_text|write_bytes|json\.dump)"
+    rf"(?:>>?\s*|\btee\s+(?:-\S+\s+)*|\b(?:cp|mv|rm|ln|unlink|truncate|install|sponge|sed\s+-i|perl\s+-i)\b[^;\n]*?|\bdd\b[^;\n]*\bof=){_FLOW_STATE}(?=$|[\s'\"`;&|)])"
+    r"|open\s*\([^)]*\.flow/(?:\./)*(?:proof|findings)\.json[^)]*['\"](?:[wax]|r\+)"
+    r"|\.flow/(?:\./)*(?:proof|findings)\.json['\"][^;\n]*(?:write_text|write_bytes|unlink|json\.dump)"
+    r"|\b(?:writeFileSync|writeFile|appendFileSync|appendFile|unlinkSync|rmSync)\s*\([^)]*\.flow/(?:\./)*(?:proof|findings)\.json"
 )
+_CMD_PREFIX = r"(?:^|[;&|\n(])\s*(?:(?:[A-Za-z_]\w*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+|(?:env|command)\s+)*)"
+_GIT_OPTS = r"(?:(?:-C|-c|--git-dir|--work-tree)\s+(?:'[^']*'|\"[^\"]*\"|\S+)\s+|-\S+\s+)*"
 REMOTE_SIDE_EFFECT = re.compile(
-    r"(?:^|[;&|]\s*)(?:"
-    r"git\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+\S+\s+|-\S+\s+)*push\b"
-    r"|gh\s+pr\s+create\b"
-    r"|glab\s+mr\s+create\b"
-    r"|python3?\s+\S*(?:green|mig)\.py\s+export\b[^\n]*--go\b"
-    r")"
+    _CMD_PREFIX
+    + r"(?:"
+    + r"git\s+" + _GIT_OPTS + r"push\b"
+    + r"|gh\s+pr\s+create\b"
+    + r"|glab\s+mr\s+create\b"
+    + r"|python3?\s+(?:-\S+\s+)*['\"]?[^\s'\"]*(?:green|mig)\.py['\"]?\s+export\b[^\n]*--go\b"
+    + r")"
 )
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 SHELL_TOOLS = {"Bash", "run_command"}
@@ -44,6 +50,13 @@ def extract_call(event):
         tc = event["toolCall"]
         return str(tc.get("name") or ""), tc.get("args") or {}
     return str(event.get("tool_name") or ""), event.get("tool_input") or {}
+
+
+def normalize_path(raw_path):
+    path = str(raw_path or "").replace("\\", "/").strip()
+    if not path:
+        return ""
+    return posixpath.normpath(path)
 
 
 def emit(decision, reason, antigravity):
@@ -61,11 +74,15 @@ def emit(decision, reason, antigravity):
 
 
 def evaluate(event):
+    if not isinstance(event, dict):
+        return None
     tool, inp = extract_call(event)
     if not isinstance(inp, dict):
         return None
     if tool in WRITE_TOOLS:
-        path = str(inp.get("file_path") or inp.get("path") or inp.get("Path") or inp.get("TargetFile") or "").replace("\\", "/")
+        path = normalize_path(
+            inp.get("file_path") or inp.get("path") or inp.get("Path") or inp.get("TargetFile") or inp.get("notebook_path") or ""
+        )
         if PROTECTED.search(path):
             return (
                 "deny",
@@ -93,6 +110,8 @@ def main():
     try:
         event = json.loads(raw)
     except json.JSONDecodeError:
+        return
+    if not isinstance(event, dict):
         return
     result = evaluate(event)
     if result:

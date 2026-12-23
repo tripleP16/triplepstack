@@ -2,7 +2,7 @@
 
 Fresh context beats self-review. Reviewers only report and never edit the repository.
 
-**Default (works with a single provider):** spawn a fresh read-only subagent with only `references/review-guide.md`, the `flow stack` advice, the goal/criteria from `.flow/brief.json`, and the current git diff. Have it return JSON matching the schema in `flow.py`, then record it with:
+**Default (works with a single provider):** run `flow prompt review`. It writes `.flow/review-prompt.md`, the same prompt `flow review` sends: the review guide, the stack advice, the goal and criteria, the reply schema, and the whole diff from the base, committed or not. Spawn a fresh read-only subagent with only that file, save its JSON reply, and record it:
 
 `flow record-review --reviewer subagent --mode review --file <json>` (or via stdin).
 
