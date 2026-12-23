@@ -22,3 +22,11 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python tools/release.py check
       - run: python tests/run.py
+      - run: python evals/run_eval.py --dry-run
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: "check --select E9,F63,F7,F82 skills tools evals tests"

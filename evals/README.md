@@ -15,9 +15,10 @@ This harness supports three modes:
    python3 evals/run_eval.py --live-review codex
    ```
 
-3. **A/B trajectory benchmark (baseline vs. `triplepstack-flow`):** executes each task twice in fresh temporary repositories—once with a plain prompt (`baseline`) and once with `triplepstack-flow`—then grades both against hidden verification tests (`verify.py`) and checks for test weakening, gate compliance, diff size, and wall-clock latency.
+3. **A/B trajectory benchmark (baseline vs. `triplepstack-flow`):** executes each task twice in fresh temporary repositories—once with a plain prompt (`baseline`) and once with `triplepstack-flow`—then grades both against hidden verification tests (`verify.py`) and checks for test weakening, gate compliance, diff size, and wall-clock latency. Pass `--flow-mode full` to evaluate the full delivery loop (including Review, Fix, and Audit).
    ```sh
    python3 evals/run_eval.py --provider claude --task all --out evals/results.json
+   python3 evals/run_eval.py --provider claude --flow-mode full --task all --out evals/results-full.json
    ```
 
 ## Grading Criteria

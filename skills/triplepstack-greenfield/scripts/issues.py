@@ -53,6 +53,44 @@ def build_order(items):
     return order, []
 
 
+def jira_key_from_output(stdout, project_key, parent=""):
+    """Extract the newly created Jira key from acli --json output, falling back to regex."""
+    pattern = re.compile(rf"^{re.escape(project_key)}-\d+$")
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            key = obj.get("key")
+            if isinstance(key, str) and pattern.fullmatch(key) and key != parent:
+                return key
+            for nested in ("issue", "workitem", "data"):
+                if nested in obj:
+                    found = walk(obj[nested])
+                    if found:
+                        return found
+            for value in obj.values():
+                if isinstance(value, (dict, list)):
+                    found = walk(value)
+                    if found:
+                        return found
+        elif isinstance(obj, list):
+            for item in obj:
+                found = walk(item)
+                if found:
+                    return found
+        return None
+
+    try:
+        parsed = json.loads(stdout)
+    except json.JSONDecodeError:
+        parsed = None
+    if parsed is not None:
+        key = walk(parsed)
+        if key:
+            return key
+    found = [k for k in re.findall(rf"\b{re.escape(project_key)}-\d+\b", stdout) if k != parent]
+    return found[0] if found else None
+
+
 class Export:
     def __init__(self, source):
         self.source = source
@@ -127,23 +165,28 @@ class Export:
         file = self.source.folder() / "issue.txt"
         file.write_text(self.source.text(data, item, keys, now, now["to"] == "jira"), encoding="utf-8")
         options = (["--type", kind] if kind else []) + [part for label in now["label"] for part in ("--label", label)]
-        if now["to"] == "github":
-            if self._gh_help is None:
-                self._gh_help = call("gh", "issue", "create", "--help", prog=prog).stdout
-            able = self._gh_help
-            needs = [keys[n].lstrip("#") for n in item.get("needs", [])]
-            options += ["--parent", parent.lstrip("#")] if parent and (now.get("parent") or "--parent" in able) else []
-            options += ["--blocked-by", ",".join(needs)] if needs and "--blocked-by" in able else []
-            done = call("gh", "issue", "create", "--repo", now["where"], "--title", item["title"], "--body-file", str(file), *options, prog=prog)
-            found = re.search(r"https?://\S+/issues/(\d+)", done.stdout)
-            result = {"key": "#" + found.group(1), "url": found.group(0)} if found else None
-        else:
-            options += ["--parent", parent] if parent else []
-            done = call("acli", "jira", "workitem", "create", "--project", now["where"], "--summary", item["title"],
-                        "--description-file", str(file), *options, "--json", prog=prog)
-            found = [k for k in re.findall(rf"\b{re.escape(now['where'])}-\d+\b", done.stdout) if k != parent]
-            result = {"key": found[0], "url": ""} if found else None
-        file.unlink()
+        try:
+            if now["to"] == "github":
+                if self._gh_help is None:
+                    self._gh_help = call("gh", "issue", "create", "--help", prog=prog).stdout
+                able = self._gh_help
+                needs = [keys[n].lstrip("#") for n in item.get("needs", [])]
+                options += ["--parent", parent.lstrip("#")] if parent and (now.get("parent") or "--parent" in able) else []
+                options += ["--blocked-by", ",".join(needs)] if needs and "--blocked-by" in able else []
+                done = call("gh", "issue", "create", "--repo", now["where"], "--title", item["title"], "--body-file", str(file), *options, prog=prog)
+                found = re.search(r"https?://\S+/issues/(\d+)", done.stdout)
+                result = {"key": "#" + found.group(1), "url": found.group(0)} if found else None
+            else:
+                options += ["--parent", parent] if parent else []
+                done = call("acli", "jira", "workitem", "create", "--project", now["where"], "--summary", item["title"],
+                            "--description-file", str(file), *options, "--json", prog=prog)
+                key = jira_key_from_output(done.stdout, now["where"], parent)
+                result = {"key": key, "url": ""} if key else None
+        finally:
+            try:
+                file.unlink()
+            except OSError:
+                pass
         if done.returncode or not result:
             self.die(f"{item['id']} was not confirmed: {(done.stderr or done.stdout).strip()}\n"
                      f"Look in {now['where']} first. If it is there: {prog} made {item['id']} <its key>. Then run the same command again to go on.")

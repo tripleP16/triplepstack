@@ -14,7 +14,7 @@ class Evals(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         data = json.loads(done.stdout)
         self.assertEqual(data["mode"], "dry-run")
-        self.assertGreaterEqual(data["passed"], 3)
+        self.assertGreaterEqual(data["passed"], 8)
         for row in data["results"]:
             self.assertTrue(row["initial_fails"])
             self.assertTrue(row["reference_passes"])

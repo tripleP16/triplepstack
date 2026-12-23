@@ -4,6 +4,30 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ## [Unreleased]
 
+### Changed (Breaking)
+
+- Simplified installation strictly to `npx skills add tripleP16/triplepstack` and removed native plugin manifests (`plugin.json`, `hooks.json`, `.claude-plugin/`), shell installers (`install.sh`, `scripts/install.sh`), and standalone `hooks/guard.py`.
+
+### Added
+
+- Dedicated `references/audit-guide.md` and automatic `.flow/proof.json` run summaries in `--mode audit` prompts so Audit checks goal completion and real proof rather than duplicating Review.
+- Round-2+ review prompts include previously rejected findings (as untrusted context to verify) to reduce review oscillation.
+- `flow doctor` (runtime, git, settings, and optional CLI check) and `flow summary` (session telemetry).
+- Modularized `skills/triplepstack-flow/scripts/flow.py` into focused stdlib modules (`git_ops.py`, `tickets.py`, `review.py`, `gates.py`, `flow.py`).
+- Parallelized `tests/run.py`, added `ruff` lint and `--dry-run` evals to CI, expanded `evals/tasks/` to 8 multi-file/security/concurrency tasks, and added `--flow-mode full` to `evals/run_eval.py`.
+
+### Fixed
+
+- `review_prompt()` now excludes lockfiles and generated `NOISE_FILE` diffs (summarizing them as stats) so dependency updates do not trip `MAX_DIFF`.
+- `export_snapshot()` strips repo-level agent instruction/config files (`.codex/`, `.claude/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) from external reviewer snapshots.
+- `validate_findings()` rejects `line < 1` and empty file paths, and `store_review()` warns when a finding cites a nonexistent file.
+- `gate_plan()` rejects missing/duplicate task IDs and circular `depends_on` graphs.
+- `gate_proof()` requires `exit == 0`, rejects no-op commands, and verifies `target` on `perf-before`/`perf-after` runs.
+- `gate_fix()` rejects findings marked `fixed` before any code changed (`marked_tree == item["tree"]`), and `gate_pr()` flags post-review edits when `audit` is omitted.
+- `weakened_tests()` no longer treats any bare `for ... in` loop as a parameterized test refactor, and recognizes Go and Rust assertions.
+- `issues.py` parses `acli jira workitem create --json` as JSON before regex fallback (avoiding capturing keys mentioned in descriptions) and cleans up `issue.txt` in `finally`.
+- `stack.py` strips inline trailing `#` and `//` comments outside string literals while keeping URLs inside strings intact.
+
 ### Fixed
 
 - A run from a ticket starts once. The skill used to run `flow start` inside the ticket stage and again in Start, and the second one moved `.flow/ticket.md` and the criteria into `.flow/old/`, so the ticket check failed later. The ticket stage now has a Read part before `flow start` and a Record part after it, and `flow start` says when it set aside a ticket copy.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Everything about versions, consistency checks, and packaging.
 
-  check [v0.2.0]   versions, manifests, shared files, license, changelog and README agree
-  new 0.3.0        runs the tests, sets versions across all skills/manifests, dates changelog, commits and tags
+  check [v0.3.0]   versions, shared files, license, changelog and README agree
+  new 0.3.0        runs the tests, sets versions across all skills, dates changelog, commits and tags
   package          writes dist/triplepstack.skill
   notes            prints the changelog of the current version
 
@@ -21,11 +21,6 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ("triplepstack-flow", "triplepstack-greenfield", "triplepstack-migration")
 SKILL_PAGES = [ROOT / "skills" / name / "SKILL.md" for name in SKILLS]
 FLOW_SKILL = ROOT / "skills/triplepstack-flow"
-AGY_PLUGIN_JSON = ROOT / "plugin.json"
-AGY_HOOKS_JSON = ROOT / "hooks.json"
-PLUGIN_JSON = ROOT / ".claude-plugin/plugin.json"
-MARKETPLACE_JSON = ROOT / ".claude-plugin/marketplace.json"
-AGY_ALLOWED_FIELDS = {"name", "displayName", "description", "version", "author", "homepage", "repository", "logo", "suggestedPrompts", "disabled"}
 CHANGES, README, LICENSE = ROOT / "CHANGELOG.md", ROOT / "README.md", ROOT / "LICENSE"
 FIELD = re.compile(r'^(  version: ")([^"]+)(")$', re.M)
 NUMBER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
@@ -68,42 +63,6 @@ def problems(tag=""):
         other = page_version(page)
         if other != version:
             found.append(f"{page.relative_to(ROOT)} says {other}, expected {version}")
-    if AGY_PLUGIN_JSON.exists():
-        agy = json.loads(AGY_PLUGIN_JSON.read_text(encoding="utf-8"))
-        if agy.get("version") != version:
-            found.append(f"plugin.json says {agy.get('version')}, expected {version}")
-        unknown = sorted(set(agy) - AGY_ALLOWED_FIELDS)
-        if unknown:
-            found.append(f"plugin.json has unsupported Antigravity fields: {', '.join(unknown)}")
-        if len(agy.get("suggestedPrompts", [])) > 3:
-            found.append("plugin.json suggestedPrompts must have at most 3 items")
-    else:
-        found.append("plugin.json is missing")
-    if AGY_HOOKS_JSON.exists():
-        try:
-            json.loads(AGY_HOOKS_JSON.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as error:
-            found.append(f"hooks.json is not valid JSON: {error}")
-    else:
-        found.append("hooks.json is missing")
-    claude_hooks = ROOT / "hooks/hooks.json"
-    if claude_hooks.exists():
-        try:
-            json.loads(claude_hooks.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as error:
-            found.append(f"hooks/hooks.json is not valid JSON: {error}")
-    else:
-        found.append("hooks/hooks.json is missing")
-    if not (ROOT / "hooks/guard.py").is_file():
-        found.append("hooks/guard.py is missing")
-    if PLUGIN_JSON.exists():
-        pv = json.loads(PLUGIN_JSON.read_text(encoding="utf-8")).get("version")
-        if pv != version:
-            found.append(f".claude-plugin/plugin.json says {pv}, expected {version}")
-    if MARKETPLACE_JSON.exists():
-        for p in json.loads(MARKETPLACE_JSON.read_text(encoding="utf-8")).get("plugins", []):
-            if p.get("version") != version:
-                found.append(f".claude-plugin/marketplace.json says {p.get('version')}, expected {version}")
     if not LICENSE.exists():
         found.append("LICENSE file is missing")
     for rel in SYNCED_FILES:
@@ -143,18 +102,6 @@ def cmd_check(args):
     sys.exit(bool(found))
 
 
-def update_json_version(path, new):
-    if not path.exists():
-        return
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if "version" in data:
-        data["version"] = new
-    for plugin in data.get("plugins", []):
-        if "version" in plugin:
-            plugin["version"] = new
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
 def cmd_new(args):
     old, new = current(), args.version
     if not NUMBER.fullmatch(new):
@@ -171,9 +118,6 @@ def cmd_new(args):
         die("the tests fail, so nothing was changed")
     for page in SKILL_PAGES:
         page.write_text(FIELD.sub(rf"\g<1>{new}\g<3>", page.read_text(encoding="utf-8")), encoding="utf-8")
-    update_json_version(AGY_PLUGIN_JSON, new)
-    update_json_version(PLUGIN_JSON, new)
-    update_json_version(MARKETPLACE_JSON, new)
     changes = CHANGES.read_text(encoding="utf-8")
     CHANGES.write_text(changes.replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1), encoding="utf-8")
     found = problems(f"v{new}")
@@ -189,17 +133,12 @@ def cmd_new(args):
 def cmd_package(args):
     out = ROOT / "dist/triplepstack.skill"
     out.parent.mkdir(exist_ok=True)
-    roots = [ROOT / "skills", ROOT / "hooks", ROOT / ".claude-plugin"]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-        for single in (LICENSE, AGY_PLUGIN_JSON, AGY_HOOKS_JSON):
-            if single.exists():
-                package.write(single, single.name)
-        for folder in roots:
-            if not folder.exists():
-                continue
-            for path in sorted(folder.rglob("*")):
-                if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store":
-                    package.write(path, path.relative_to(ROOT).as_posix())
+        if LICENSE.exists():
+            package.write(LICENSE, LICENSE.name)
+        for path in sorted((ROOT / "skills").rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store":
+                package.write(path, path.relative_to(ROOT).as_posix())
     print(out.relative_to(ROOT))
 
 
