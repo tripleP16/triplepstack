@@ -388,13 +388,41 @@ def audit_round_closed(root, tree):
     return round_closed(root, tree, "audit")
 
 
+def _proof_ref_number(text):
+    """Extract an explicit proof run number if a done_when proof string cites a flow proof run."""
+    s = str(text or "").strip()
+    m = re.fullmatch(r"(?:proof[\s#-]*)?0*(\d+)(?:-[a-z0-9_-]+\.log)?", s, re.I)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"\bproof[\s#-]+0*(\d+)\b", s, re.I)
+    return int(m.group(1)) if m else None
+
+
 def gate_audit(root):
     brief = load(root, "brief.json")
     problems = baseline_gaps(root, brief) + gate_done(root, brief)
-    for item in brief.get("done_when", []):
-        if not isinstance(item, dict) or not item.get("proof"):
-            problems.append(f"no proof linked to: {item.get('text') if isinstance(item, dict) else item}")
+    runs = load(root, "proof.json", [])
+    by_num = {r.get("n"): r for r in runs if isinstance(r, dict)}
     tree = snapshot_tree(root)
+    passing_current_kinds = {
+        r.get("kind") for r in runs
+        if isinstance(r, dict) and r.get("exit") == 0 and r.get("tree") == tree and not is_noop_cmd(r.get("command"))
+    }
+    for item in brief.get("done_when", []):
+        if not isinstance(item, dict) or not str(item.get("proof") or "").strip():
+            problems.append(f"no proof linked to: {item.get('text') if isinstance(item, dict) else item}")
+            continue
+        ref = _proof_ref_number(item.get("proof"))
+        if ref is not None:
+            run = by_num.get(ref)
+            if not run:
+                problems.append(f"done_when '{item.get('text')}' cites proof {ref}, which does not exist in .flow/proof.json")
+            elif is_noop_cmd(run.get("command")):
+                problems.append(f"done_when '{item.get('text')}' cites proof {ref}, which ran a no-op command")
+            elif run.get("exit") != 0:
+                problems.append(f"done_when '{item.get('text')}' cites proof {ref}, which failed (exit {run.get('exit')})")
+            elif run.get("tree") != tree and run.get("kind") not in passing_current_kinds:
+                problems.append(f"done_when '{item.get('text')}' cites proof {ref} from older code with no passing {run.get('kind')} run on the current tree")
     audited = any(r["mode"] == "audit" and r["tree"] == tree for r in load(root, "findings.json", {"reviews": []}).get("reviews", []))
     if not audited and not audit_round_closed(root, tree):
         problems.append("no audit recorded for the current code")

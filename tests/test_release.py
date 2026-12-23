@@ -1,4 +1,5 @@
 """The versions agree, shared files stay synced, and a release cannot skip a step."""
+import json
 import os
 import re
 import shutil
@@ -100,6 +101,7 @@ class Release(Copy):
         self.assertEqual(done.returncode, 0, done.stderr)
         for skill in SKILLS:
             self.assertEqual(self.version(skill), "8.0.0")
+        self.assertEqual(json.loads((self.repo / ".claude-plugin/plugin.json").read_text())["version"], "8.0.0")
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("tag", "--points-at", "HEAD"), "v8.0.0")
         self.assertEqual(self.release("notes").stdout.strip(), "### Added\n\n- A thing.")
@@ -127,6 +129,10 @@ class Release(Copy):
         for agent in ("triplepstack-reviewer", "triplepstack-auditor", "triplepstack-explorer", "triplepstack-worker"):
             self.assertIn(f"agents/{agent}.md", names)
         self.assertIn("LICENSE", names)
+        self.assertIn("plugin.json", names)
+        self.assertIn("hooks.json", names)
+        self.assertIn(".claude-plugin/plugin.json", names)
+        self.assertIn("hooks/hooks.json", names)
         self.assertFalse([n for n in names if "pycache" in n])
 
     def test_q4_2026_agents_and_npx_only(self):

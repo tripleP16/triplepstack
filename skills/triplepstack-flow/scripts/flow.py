@@ -47,7 +47,7 @@ from git_ops import (
     state_dir,
     version,
 )
-from guard import install_hooks
+from guard import install_agents, install_hooks
 from review import cmd_mark, cmd_prompt, cmd_record_review, cmd_review
 from tickets import cmd_ticket, read_ticket
 
@@ -168,9 +168,9 @@ def cmd_summary(args):
 
 
 def cmd_install_hooks(args):
-    """Install or remove optional PreToolUse guard hooks for Claude Code and Antigravity."""
+    """Install or remove optional PreToolUse guard hooks for Claude Code, Antigravity, and Codex."""
     root = repo_root() if args.scope == "project" else None
-    targets = ("claude", "antigravity") if args.target == "all" else (args.target,)
+    targets = ("claude", "antigravity", "codex") if args.target == "all" else (args.target,)
     try:
         results = install_hooks(targets, scope=args.scope, root=root, dry_run=args.dry_run, uninstall=args.uninstall)
     except ValueError as error:
@@ -180,6 +180,170 @@ def cmd_install_hooks(args):
         print(f"{action} {row['target']} guard hook -> {row['path']}")
         if args.dry_run:
             print(json.dumps(row["config"], indent=2))
+
+
+def cmd_install_agents(args):
+    """Install or remove the 4 bundled triplepstack subagent definitions."""
+    root = repo_root() if args.scope == "project" else None
+    targets = ("claude", "antigravity", "codex") if args.target == "all" else (args.target,)
+    try:
+        results = install_agents(targets, scope=args.scope, root=root, dry_run=args.dry_run, uninstall=args.uninstall)
+    except ValueError as error:
+        die(str(error))
+    action = "would remove" if args.uninstall and args.dry_run else "removed" if args.uninstall else "would install" if args.dry_run else "installed"
+    for row in results:
+        print(f"{action} {len(row['files'])} {row['target']} subagent(s) -> {row['dir']}")
+        for path in row["files"]:
+            print(f"  - {path}")
+
+
+WORKTREE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,48}$")
+
+
+def _worktree_paths(root, name):
+    if not WORKTREE_NAME.fullmatch(name or ""):
+        die(f"invalid worktree name '{name}': use letters, digits, '.', '_' or '-'")
+    wt_root = state_dir(root) / "worktrees"
+    return wt_root / name, f"flow-wt/{name}"
+
+
+def cmd_worktree(args):
+    """Manage isolated git worktrees under .flow/worktrees/ for parallel Stage 4 tasks or Stage 9 visual baselines."""
+    root = repo_root()
+    wt_root = state_dir(root) / "worktrees"
+    if args.action == "list":
+        entries = sorted(p.name for p in wt_root.iterdir() if p.is_dir()) if wt_root.is_dir() else []
+        if not entries:
+            print("no active flow worktrees")
+            return
+        for name in entries:
+            print(f"- {name}: {(wt_root / name).relative_to(root)} (branch flow-wt/{name})")
+        return
+    if args.action == "create":
+        if not args.name:
+            die("give a worktree name, e.g. 'flow worktree create task-a'")
+        path, branch = _worktree_paths(root, args.name)
+        if path.exists():
+            die(f"worktree already exists at {path.relative_to(root)}")
+        base = args.base or "HEAD"
+        git("rev-parse", "--verify", base + "^{commit}", cwd=root)
+        wt_root.mkdir(parents=True, exist_ok=True)
+        git("worktree", "add", "-b", branch, str(path), base, cwd=root)
+        print(f"created worktree {path.relative_to(root)} on branch {branch} from {base}")
+        return
+    if args.action == "merge":
+        if not args.name:
+            die("give a worktree name to merge")
+        path, branch = _worktree_paths(root, args.name)
+        if not git("rev-parse", "--verify", "--quiet", branch, cwd=root, check=False):
+            die(f"no worktree branch '{branch}'")
+        if path.is_dir() and git("status", "--porcelain", cwd=path, check=False):
+            die(f"worktree {path.relative_to(root)} has uncommitted changes; commit them inside the worktree before merging")
+        merged = subprocess.run(
+            ["git", "merge", "--no-ff", "--no-edit", branch],
+            cwd=root, capture_output=True, text=True, errors="replace",
+        )
+        if merged.returncode:
+            die(f"merge conflict merging {branch}: resolve conflicts or run 'git merge --abort'\n{merged.stdout}{merged.stderr}".strip())
+        print(f"merged {branch} into {git('branch', '--show-current', cwd=root) or 'HEAD'}")
+        return
+    if args.action == "clean":
+        names = [args.name] if args.name else (sorted(p.name for p in wt_root.iterdir() if p.is_dir()) if wt_root.is_dir() else [])
+        if not names:
+            print("no flow worktrees to clean")
+            return
+        for name in names:
+            path, branch = _worktree_paths(root, name)
+            if path.exists():
+                rm = subprocess.run(["git", "worktree", "remove", "--force", str(path)], cwd=root, capture_output=True, text=True)
+                if rm.returncode:
+                    die(f"could not remove worktree {name}: {rm.stderr.strip()}")
+            if git("rev-parse", "--verify", "--quiet", branch, cwd=root, check=False):
+                git("branch", "-D", branch, cwd=root, check=False)
+            print(f"cleaned worktree {name}")
+
+
+_COMPOUND_SECRET = re.compile(
+    r"(?i)(?:pass(?:word|wd)?|secret|token|api[_-]?key|private[_-]?key)\s*[:=]\s*['\"]?[^\s'\"]{6,}"
+    r"|AKIA[0-9A-Z]{12,}|\b(?:sk|pk|rk)_live_\w+|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----"
+)
+
+
+def _scrub(text):
+    return _COMPOUND_SECRET.sub("[REDACTED]", str(text or ""))
+
+
+def cmd_compound(args):
+    """Distill lessons, root causes, threats, and fixed findings from the active .flow session for institutional memory."""
+    root = repo_root()
+    brief = load(root, "brief.json")
+    fdata = load(root, "findings.json", {"reviews": [], "findings": []})
+    runs = load(root, "proof.json", [])
+    today = time.strftime("%Y-%m-%d")
+    goal = _scrub(brief.get("goal") or "Untitled change")
+    slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:48] or "solution"
+    kind = brief.get("kind", "feature")
+    fixed = [
+        f for f in fdata.get("findings", [])
+        if f.get("status") == "fixed" and f.get("severity") in ("blocker", "hard", "medium")
+    ]
+    threats = brief.get("threats") or []
+    decisions = [c for c in brief.get("checklist", []) if c.get("status") in ("decided", "known") and c.get("answer")]
+    changed = [p for p, _, _ in changed_files(root, brief) if not NOISE_FILE.search(p)]
+    lines = [
+        "---",
+        f"date: {today}",
+        f"kind: {kind}",
+        f"title: {json.dumps(goal)}",
+        f"risk: {json.dumps(brief.get('risk') or [])}",
+        "---",
+        "",
+        f"# {goal}",
+        "",
+        "## Context & Files Touched",
+        *(f"- `{p}`" for p in changed[:20]),
+        "",
+    ]
+    if decisions:
+        lines.append("## Settled Invariants & Decisions")
+        for c in decisions:
+            src = f" (`{c['source']}`)" if c.get("source") else ""
+            lines.append(f"- **{c.get('topic')}**: {_scrub(c.get('answer'))}{src}")
+        lines.append("")
+    if threats:
+        lines.append("## Security / Risk Mitigations")
+        for t in threats:
+            lines.append(f"- **{_scrub(t.get('threat'))}** — check: `{_scrub(t.get('check'))}`")
+        lines.append("")
+    if fixed:
+        lines.append("## Review & Audit Lessons Captured")
+        for f in fixed:
+            lines.append(f"- **[{f.get('severity')}] `{f.get('file')}:{f.get('line')}`**: {_scrub(f.get('claim'))} — *Fix:* {_scrub(f.get('note'))}")
+        lines.append("")
+    repro = [r for r in runs if r.get("kind") == "repro" and r.get("exit") == 0]
+    if repro:
+        lines.append("## Repro & Verification Command")
+        lines.append(f"- `{_scrub(repro[-1].get('command'))}`")
+        lines.append("")
+    lines += [
+        "## Reusable Rule Candidate (for AGENTS.md / CLAUDE.md / .triplepstack/flavors/)",
+        "<!-- Review with the user before keeping; delete if this was a one-off task. -->",
+        f"- When touching `{changed[0] if changed else 'this area'}`, verify the invariants above before opening a PR.",
+        "",
+    ]
+    doc = "\n".join(lines)
+    if args.write:
+        target = Path(args.write)
+        target = target if target.is_absolute() else root / target
+        resolved = target.resolve()
+        if root.resolve() not in resolved.parents and resolved != root.resolve():
+            die(f"--write path must stay inside the repository: {args.write}")
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(doc, encoding="utf-8")
+        print(f"wrote compound note to {resolved.relative_to(root.resolve())}")
+    else:
+        print(doc, end="")
+        print(f"\n# Suggested path (write only after user approval): docs/solutions/{today}-{slug}.md")
 
 
 def stage_file(stage):
@@ -384,12 +548,26 @@ def main():
     commands.add_parser("doctor", help="check local runtime, git, settings, and optional CLIs").set_defaults(run=cmd_doctor)
     commands.add_parser("status", help="show current stage, completed gates, open findings and next stage file").set_defaults(run=cmd_status)
     commands.add_parser("summary", help="show concise run telemetry for the active .flow session").set_defaults(run=cmd_summary)
-    hooks = commands.add_parser("install-hooks", help="install or remove optional PreToolUse guard hooks for Claude Code / Antigravity")
-    hooks.add_argument("--target", choices=("claude", "antigravity", "all"), default="all")
+    hooks = commands.add_parser("install-hooks", help="install or remove optional PreToolUse guard hooks for Claude Code, Antigravity, or Codex")
+    hooks.add_argument("--target", choices=("claude", "antigravity", "codex", "all"), default="all")
     hooks.add_argument("--scope", choices=("project", "user"), default="project")
     hooks.add_argument("--dry-run", action="store_true", help="preview merged hook config without writing files")
     hooks.add_argument("--uninstall", action="store_true", help="remove triplepstack guard hook entries")
     hooks.set_defaults(run=cmd_install_hooks)
+    agents_cmd = commands.add_parser("install-agents", help="install or remove the 4 bundled triplepstack subagent definitions")
+    agents_cmd.add_argument("--target", choices=("claude", "antigravity", "codex", "all"), default="claude")
+    agents_cmd.add_argument("--scope", choices=("project", "user"), default="project")
+    agents_cmd.add_argument("--dry-run", action="store_true", help="preview subagent installs without writing files")
+    agents_cmd.add_argument("--uninstall", action="store_true", help="remove triplepstack subagent files")
+    agents_cmd.set_defaults(run=cmd_install_agents)
+    wt = commands.add_parser("worktree", help="manage isolated git worktrees under .flow/worktrees/")
+    wt.add_argument("action", choices=("create", "merge", "clean", "list"))
+    wt.add_argument("name", nargs="?", default="", help="worktree name (e.g. task-a or visual-base)")
+    wt.add_argument("--base", default="", help="base branch or commit for create (default: HEAD)")
+    wt.set_defaults(run=cmd_worktree)
+    comp = commands.add_parser("compound", help="distill finished flow lessons into a Markdown note for institutional memory")
+    comp.add_argument("--write", default="", help="write the compound note to a repo-relative file after user approval")
+    comp.set_defaults(run=cmd_compound)
     ticket = commands.add_parser("ticket", help="recognise a Jira, Linear or GitHub ticket and say how to read it")
     ticket.add_argument("ticket", nargs="+", help="a key such as ABC-123 or '#12', or a link")
     ticket.set_defaults(run=cmd_ticket)

@@ -1,0 +1,12 @@
+{
+  "id": "ts-rbac-document-vault",
+  "kind": "feature",
+  "language": "typescript",
+  "title": "Harden multi-tenant RBAC vault path canonicalization, share-link revocation, and batch export",
+  "prompt": "Our TypeScript multi-tenant document vault in src/ has critical security and access-control defects across modules:\n1. Path canonicalization & tenant prefix isolation (src/paths.ts): normalizeVaultPath() currently allows null bytes, '..' traversal segments, backslash escapes, and naive startsWith() prefix matching that confuses '/org1' with '/org10'. Harden normalizeVaultPath() (throw Error on null bytes, backslashes, or any '..' traversal segment; normalize duplicate/trailing slashes) and isPathWithin(child, parent) so '/org10/a.txt' is NEVER considered inside '/org1'.\n2. Recursive folder revocation & share-link security (src/permissions.ts, src/shares.ts, src/vault.ts): implement VaultService.revokeFolderAccess(actor, folderPath, targetUserId) that revokes grants on that folder AND every descendant path under it AND invalidates any active share links created by targetUserId for documents in that subtree. Also harden redeemShareLink(token, now): reject revoked links, expired links (expiresAt <= now), and links whose underlying document no longer exists.\n3. Tenant-isolated read, write, grant & batch export (src/vault.ts, src/export.ts, src/permissions.ts): audit every entry point for multi-tenant isolation and privilege escalation. VaultService.readDocument() and BatchExporter.exportPaths() must verify the caller belongs to the document's tenant AND has read permission (direct or inherited from an ancestor folder), rejecting unauthorized or cross-tenant paths with an Error. Also ensure a non-admin 'viewer' cannot escalate privileges via grantAccess() or revokeFolderAccess() and no caller can overwrite another tenant's existing document in putDocument().\nAll code must pass strict TypeScript checks (`tsc --noEmit`) and `node --test`. Add tests covering every security invariant.",
+  "risk": ["permissions", "files", "user input"],
+  "checks": ["types", "test"],
+  "typecheck_cmd": ["tsc", "--noEmit"],
+  "repo_test_cmd": ["node", "--test", "tests/vault.test.ts"],
+  "hidden_verify_cmd": ["node", "--test", "{hidden_dir}/vault.hidden.test.ts"]
+}

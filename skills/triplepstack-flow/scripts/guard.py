@@ -34,8 +34,9 @@ REMOTE_SIDE_EFFECT = re.compile(
     _CMD_PREFIX
     + r"(?:"
     + r"git\s+" + _GIT_OPTS + r"push\b"
-    + r"|gh\s+pr\s+create\b"
-    + r"|glab\s+mr\s+create\b"
+    + r"|gh\s+(?:pr\s+(?:create|merge)|issue\s+create)\b"
+    + r"|glab\s+mr\s+(?:create|merge)\b"
+    + r"|acli\s+jira\s+workitem\s+create\b"
     + r"|python3?\s+(?:-\S+\s+)*['\"]?[^\s'\"]*(?:green|mig)\.py['\"]?\s+export\b[^\n]*--go\b"
     + r")"
 )
@@ -160,6 +161,8 @@ def target_path(target, scope, root=None, home=None):
         return (base_home / ".claude/settings.json") if scope == "user" else (Path(root) / ".claude/settings.local.json")
     if target == "antigravity":
         return (base_home / ".gemini/config/hooks.json") if scope == "user" else (Path(root) / ".agents/hooks.json")
+    if target == "codex":
+        return (base_home / ".codex/hooks.json") if scope == "user" else (Path(root) / ".codex/hooks.json")
     raise ValueError(f"unknown hook target '{target}'")
 
 
@@ -176,7 +179,7 @@ def merge_hook_config(target, data, command, uninstall=False):
                 }]
             }
         return updated
-    if target == "claude":
+    if target in ("claude", "codex"):
         hooks = updated.get("hooks")
         if not isinstance(hooks, dict):
             hooks = {}
@@ -202,7 +205,7 @@ def merge_hook_config(target, data, command, uninstall=False):
 
 
 def install_hooks(targets, scope="project", root=None, home=None, dry_run=False, uninstall=False, guard_path=None):
-    """Idempotently install or remove PreToolUse guard hooks for Claude Code and/or Antigravity."""
+    """Idempotently install or remove PreToolUse guard hooks for Claude Code, Antigravity, and/or Codex."""
     command = _guard_command(guard_path)
     results = []
     for target in targets:
@@ -212,6 +215,53 @@ def install_hooks(targets, scope="project", root=None, home=None, dry_run=False,
         if not dry_run:
             _write_json_atomic(path, updated)
         results.append({"target": target, "path": str(path), "config": updated, "dry_run": dry_run, "uninstall": uninstall})
+    return results
+
+
+def bundled_agents_dir():
+    """Locate the bundled triplepstack-*.md agent files (works both standalone via npx skills add and in-repo)."""
+    skill_dir = Path(__file__).resolve().parent.parent
+    for candidate in (skill_dir / "assets/agents", skill_dir.parent.parent / "agents"):
+        if candidate.is_dir() and any(candidate.glob("triplepstack-*.md")):
+            return candidate
+    raise ValueError("bundled triplepstack agent definitions not found")
+
+
+def agent_target_dir(target, scope, root=None, home=None):
+    base_home = Path(home) if home is not None else Path.home()
+    if target == "claude":
+        return (base_home / ".claude/agents") if scope == "user" else (Path(root) / ".claude/agents")
+    if target == "antigravity":
+        return (base_home / ".gemini/config/agents") if scope == "user" else (Path(root) / ".agents/agents")
+    if target == "codex":
+        return (base_home / ".codex/agents") if scope == "user" else (Path(root) / ".codex/agents")
+    raise ValueError(f"unknown agent target '{target}'")
+
+
+def install_agents(targets, scope="project", root=None, home=None, dry_run=False, uninstall=False, source_dir=None):
+    """Idempotently install or remove the 4 triplepstack subagent files for Claude Code, Antigravity, and/or Codex."""
+    src_dir = Path(source_dir) if source_dir is not None else bundled_agents_dir()
+    sources = sorted(src_dir.glob("triplepstack-*.md"))
+    if not sources:
+        raise ValueError(f"no triplepstack-*.md agent files in {src_dir}")
+    results = []
+    for target in targets:
+        dest_dir = agent_target_dir(target, scope, root=root, home=home)
+        files = []
+        if not uninstall and not dry_run:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        for src in sources:
+            dst = dest_dir / src.name
+            if uninstall:
+                if dst.exists():
+                    if not dry_run:
+                        dst.unlink()
+                    files.append(str(dst))
+            else:
+                if not dry_run:
+                    dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+                files.append(str(dst))
+        results.append({"target": target, "dir": str(dest_dir), "files": files, "dry_run": dry_run, "uninstall": uninstall})
     return results
 
 

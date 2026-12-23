@@ -1,12 +1,10 @@
 """Isolated code review, audit prompt generation, finding recording, and marking."""
-import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 from pathlib import Path
 
@@ -152,34 +150,63 @@ def fenced(text, language):
     return f"{fence}{language}\n{text}\n{fence}"
 
 
-def inside_snapshot(member, dest):
-    """Whether a tar member stays inside the snapshot and is not a repo-level agent instruction/config file."""
-    clean = re.sub(r"^(?:\./)+", "", member.name)
-    if member.name.startswith("/") or ".." in Path(member.name).parts:
+def _safe_symlink_target(name, target, dest):
+    if os.path.isabs(target):
         return False
-    if SNAPSHOT_EXCLUDED.search(clean):
-        return False
-    if not (member.issym() or member.islnk()):
-        return True
-    if os.path.isabs(member.linkname):
-        return False
-    base = dest / Path(member.name).parent if member.issym() else dest
-    target = os.path.normpath(os.path.join(str(base), member.linkname))
-    return target == str(dest) or target.startswith(str(dest) + os.sep)
+    base = dest / Path(name).parent
+    resolved = os.path.normpath(os.path.join(str(base), target))
+    return resolved == str(dest) or resolved.startswith(str(dest) + os.sep)
 
 
 def export_snapshot(root, tree, dest):
-    """Export a clean directory snapshot via git archive (no .git pointer and no repo agent prompt/config files)."""
+    """Export a clean directory snapshot from a git tree object (no .git, no repo agent configs, no escaping symlinks).
+
+    Uses a throwaway index + git checkout-index instead of git archive so .gitattributes
+    'export-ignore' rules cannot silently strip tests or source files from reviews.
+    """
     dest.mkdir(parents=True, exist_ok=True)
-    archive = subprocess.run(["git", "archive", "--format=tar", tree], cwd=root, capture_output=True)
-    if archive.returncode:
-        die(f"git archive failed: {archive.stderr.decode(errors='replace').strip()}")
-    with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
-        members = [m for m in tar.getmembers() if inside_snapshot(m, dest)]
-        if sys.version_info >= (3, 12):
-            tar.extractall(dest, members=members, filter="data")
-        else:
-            tar.extractall(dest, members=members)
+    dest_resolved = dest.resolve()
+    with tempfile.TemporaryDirectory(prefix="flow-snap-idx-") as idx_dir:
+        index = Path(idx_dir) / "index"
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        read = subprocess.run(["git", "read-tree", tree], cwd=root, env=env, capture_output=True, text=True, errors="replace")
+        if read.returncode:
+            die(f"git read-tree failed: {read.stderr.strip()}")
+        listed = subprocess.run(["git", "ls-files", "-s", "-z"], cwd=root, env=env, capture_output=True)
+        if listed.returncode:
+            die(f"git ls-files failed: {listed.stderr.decode(errors='replace').strip()}")
+        excluded = []
+        for raw_entry in listed.stdout.split(b"\0"):
+            if not raw_entry:
+                continue
+            meta, _, raw_path = raw_entry.partition(b"\t")
+            path = raw_path.decode("utf-8", errors="surrogateescape")
+            parts = meta.decode("ascii").split()
+            mode, sha = parts[0], parts[1]
+            clean = re.sub(r"^(?:\./)+", "", path)
+            if path.startswith("/") or ".." in Path(path).parts or SNAPSHOT_EXCLUDED.search(clean):
+                excluded.append(path)
+                continue
+            if mode == "120000":
+                blob = subprocess.run(["git", "cat-file", "blob", sha], cwd=root, capture_output=True)
+                target = blob.stdout.decode("utf-8", errors="surrogateescape")
+                if blob.returncode or not _safe_symlink_target(path, target, dest_resolved):
+                    excluded.append(path)
+        if excluded:
+            for idx in range(0, len(excluded), 200):
+                rm = subprocess.run(
+                    ["git", "rm", "--cached", "-q", "-f", "--", *excluded[idx:idx + 200]],
+                    cwd=root, env=env, capture_output=True, text=True, errors="replace",
+                )
+                if rm.returncode:
+                    die(f"git rm --cached failed: {rm.stderr.strip()}")
+        prefix = str(dest_resolved) + os.sep
+        co = subprocess.run(
+            ["git", "checkout-index", "--all", "--force", f"--prefix={prefix}"],
+            cwd=root, env=env, capture_output=True, text=True, errors="replace",
+        )
+        if co.returncode:
+            die(f"git checkout-index failed: {co.stderr.strip()}")
 
 
 def store_review(root, reviewer, mode, tree, found, via):

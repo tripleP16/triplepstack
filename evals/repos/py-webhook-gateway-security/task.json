@@ -1,0 +1,11 @@
+{
+  "id": "py-webhook-gateway-security",
+  "kind": "bug",
+  "language": "python",
+  "title": "Harden webhook gateway SSRF protection, key-rotation HMAC verification, and delivery log redaction",
+  "prompt": "Security reported three production vulnerabilities across our webhook gateway in gateway/:\n1. Outbound SSRF bypasses (gateway/ssrf.py & gateway/service.py): validate_webhook_url(url, resolve_host=None) only checks for 'http://localhost' and '127.0.0.1' by substring—attackers bypassed it with non-HTTP schemes, embedded credentials, alternate loopback/private/link-local/CGNAT/IPv6-mapped addresses, and DNS rebinding/resolution to private IPs. Harden URL and resolved-IP validation (fail closed on invalid URLs, schemes other than https/http—allow https only unless allow_http=True—userinfo credentials, private/loopback/link-local/multicast/reserved/unspecified/CGNAT IPv4 or IPv6 including IPv4-mapped IPv6 addresses, and any host whose resolve_host(host) returns a blocked or unparseable IP).\n2. Inbound signature verification during key rotation (gateway/signing.py): verify_webhook_signature(payload, header, secrets, now, tolerance_seconds=300) currently only checks the first secret with plain '==', ignores timestamps/replay windows, and breaks when headers contain multiple v1= signatures during rotation. Harden it with constant-time comparison across all active secrets and multiple v1 signatures, strict timestamp replay-window checks (|now - ts| <= tolerance_seconds), and fail closed on malformed headers.\n3. Secret leaks in delivery logs (gateway/redaction.py & gateway/delivery.py): Failed delivery audit records currently log raw Authorization, X-Webhook-Secret, Cookie, and API key headers as well as bearer tokens / webhook signing secrets inside error messages. Redact sensitive headers (case-insensitive) and secret tokens in error strings before storing delivery records.\nKeep existing passing tests intact and add negative/attack tests for every threat.",
+  "risk": ["cryptography", "user input", "personal data"],
+  "checks": ["test"],
+  "repo_test_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests"],
+  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"]
+}

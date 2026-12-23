@@ -4,14 +4,15 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ## [Unreleased]
 
-### Changed (Breaking)
-
-- Simplified installation to `npx skills add tripleP16/triplepstack` and removed root plugin manifests (`plugin.json`, `hooks.json`, `.claude-plugin/`), shell installers (`install.sh`, `scripts/install.sh`), and the standalone top-level `hooks/guard.py`.
-
 ### Added
 
-- Opt-in bundled `PreToolUse` guard hook (`skills/triplepstack-flow/scripts/guard.py`) and `flow install-hooks [--target claude|antigravity|all] [--scope project|user] [--dry-run] [--uninstall]` for harness-level protection of `.flow/proof.json`, `.flow/findings.json`, pushes, PR/MR creation, and `export --go`.
-- Skill trigger/routing evaluation dataset (`evals/triggers.json`) and `--trigger-eval` mode in `evals/run_eval.py` (plus `trigger-eval` option in `live-eval.yml`) measuring accuracy, false-positive rate, and per-skill precision/recall/F1 across positive, negative, and boundary prompts.
+- Native strict-validated plugin manifests for **Claude Code** (`.claude-plugin/plugin.json`, `hooks/hooks.json`, validated via `claude plugin validate --strict`) and **Antigravity** (`plugin.json`, `hooks.json`) alongside `npx skills add` support.
+- Bundled subagents in `skills/triplepstack-flow/assets/agents/` (kept in sync with `agents/` by `tools/release.py check`) and `flow install-agents [--target claude|antigravity|codex|all] [--scope project|user] [--dry-run] [--uninstall]` so `npx skills add` installs can register all 4 subagents cleanly.
+- Opt-in bundled `PreToolUse` guard hook (`skills/triplepstack-flow/scripts/guard.py`) and `flow install-hooks [--target claude|antigravity|codex|all] [--scope project|user] [--dry-run] [--uninstall]` protecting `.flow/{proof,findings,baseline}.json` and gating `git push`, `gh pr/issue create`, `gh/glab merge`, `acli jira workitem create`, and `export --go`.
+- `flow compound [--write <path>]` and `references/compound.md` (institutional memory loop distilling settled invariants, threats, and fixed review/audit lessons into secret-scrubbed Markdown notes for `docs/solutions/` or `AGENTS.md`/`CLAUDE.md`).
+- `flow worktree create|merge|clean|list` managing isolated git worktrees under `.flow/worktrees/` plus `references/visual-proof.md` and a post-PR CI/review loop in `stages/9-pr.md`.
+- Real multi-file polyglot benchmark suite (`evals/repos/`: 3 Python + 2 strict TypeScript 7 / Node 24 repositories) and live empirical benchmark results in `evals/BENCHMARK.md`, `evals/results-triggers.json`, and `evals/results-ab.json`.
+- Skill trigger/routing evaluation dataset (`evals/triggers.json` with 29 cases + 6 competing third-party distractor skills) and `--trigger-eval` mode in `evals/run_eval.py` (plus `trigger-eval` and `suite` options in `live-eval.yml`).
 - Token/cost telemetry (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens`, `cost_usd`, `num_turns`), `--trials N`, `--transcripts-dir`, and aggregate baseline-vs-skill ROI deltas (`pass_rate_delta`, `token_ratio`, `cost_ratio`, `seconds_ratio`) in `evals/run_eval.py`.
 - Dedicated `references/audit-guide.md` and automatic `.flow/proof.json` run summaries in `--mode audit` prompts so Audit checks goal completion and real proof rather than duplicating Review.
 - Round-2+ review prompts include previously rejected findings (as untrusted context to verify) to reduce review oscillation.
@@ -26,7 +27,10 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ### Fixed
 
-- Fixed headless Claude A/B eval command in `evals/run_eval.py` to pass `--output-format json` and `--allowedTools Bash,Read,Edit,Write,MultiEdit,Grep,Glob` so non-interactive `--print` runs can execute `flow.py` and tests.
+- `export_snapshot()` in `review.py` now uses a throwaway index + `git checkout-index` instead of `git archive` so `.gitattributes` `export-ignore` rules cannot silently strip `tests/` or source files from external reviewer snapshots.
+- `SECRET_FILE` in `git_ops.py` exempts non-secret template files (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`) while continuing to exclude `.env`, `.env.local`, and private keys.
+- `gate_audit()` in `gates.py` deterministically verifies cited `proof <N>` references in `brief.json` `done_when[].proof` against `.flow/proof.json` (existence, exit 0, non-noop, current tree).
+- Fixed headless Claude A/B eval command in `evals/run_eval.py` to pass `--setting-sources project --strict-mcp-config --plugin-dir`, `--output-format json`, and `--allowedTools Bash,Read,Edit,Write,MultiEdit,Grep,Glob,Agent,Skill` so `--flow-mode full` runs isolated subagents cleanly without leaking ambient user plugins.
 - Cached `snapshot_tree()` per read-only CLI invocation (`flow check`, `flow summary`, `flow spots`, `flow prompt`) to avoid redundant `git add -A` / `write-tree` scans.
 - Expanded `SECRET_FILE` exclusions (SSH keys, credential/service-account JSONs, `.npmrc`, `.pypirc`, `.netrc`, `secrets.yaml|json`, keystores), expanded `SNAPSHOT_EXCLUDED` (`.github/copilot-instructions.md`, `.windsurfrules`, `.cursorrules`, `.clinerules`), and passed `-c mcp_servers={}` to `codex exec` reviewers.
 - Hardened `is_noop_cmd()` in `gates.py` to catch wrapped no-ops (`env true`, `command :`, `sh -c true`, `python3 -c ""`, `python3 -c "pass"`).

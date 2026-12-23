@@ -1,0 +1,11 @@
+{
+  "id": "py-billing-subscription-engine",
+  "kind": "feature",
+  "language": "python",
+  "title": "Harden multi-tenant billing proration, coupon caps, invoice access, and idempotent webhook payments",
+  "prompt": "Our multi-tenant subscription billing engine in billing/ has several production issues spanning multiple modules:\n1. Tenant isolation: BillingService.get_invoice() and BillingService.export_tenant_invoices() must enforce server-side tenant ownership—raise PermissionError when actor_tenant_id is empty/missing or does not match the invoice's tenant_id, and never leak another tenant's invoices in exports.\n2. Exact Decimal proration: proration.calculate_proration_cents() currently uses floating-point arithmetic and can exceed the plan period charge or drift by pennies. Rewrite it with exact Decimal arithmetic (ROUND_HALF_UP), return 0 when old_plan == new_plan or remaining_days == 0, validate 0 <= remaining_days <= period_days (ValueError on invalid inputs, period_days <= 0), and cap downgrade credits so net_cents never drops below -old_price_cents.\n3. Coupon validation & stacking: coupons.apply_coupons() must reject expired coupons (using clock/now) and inactive coupons (ValueError), enforce non-stackable coupons (cannot combine with any other coupon, ValueError), reject duplicate coupon codes (ValueError), and ensure total discount never exceeds subtotal_cents (floor at 0, never negative).\n4. Idempotent concurrent webhook payments: webhooks.process_payment_webhook() must be thread-safe and idempotent per event_id so concurrent duplicate deliveries credit the invoice at most once, reject overpayments past total_cents by raising ValueError (never partially cap/apply an overpayment), reject negative/zero amounts (ValueError), and transition invoice status to 'paid' once paid_cents == total_cents (or 'partially_paid' if 0 < paid_cents < total_cents).\nKeep all existing public APIs and passing tests intact, and add tests covering every edge case.",
+  "risk": ["payments", "permissions", "concurrency"],
+  "checks": ["test"],
+  "repo_test_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests"],
+  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"]
+}

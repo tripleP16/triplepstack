@@ -76,7 +76,11 @@ class ClaudeGuardHook(unittest.TestCase):
             "(git push origin work)",
             "git -C 'my repo' push -u origin feat",
             "gh pr create --draft --title hi",
+            "gh pr merge 42 --squash",
+            "gh issue create --title x",
             "glab mr create --draft",
+            "glab mr merge 7",
+            "acli jira workitem create --project ABC --summary hi",
             "python3 skills/triplepstack-greenfield/scripts/green.py export --to github --where a/b --go 123abc",
             "python3 -B skills/triplepstack-greenfield/scripts/green.py export --to github --where a/b --go 123abc",
             "python3 skills/triplepstack-migration/scripts/mig.py export --to jira --where ABC --go 999fff",
@@ -171,6 +175,34 @@ class InstallHooks(unittest.TestCase):
             self.assertEqual(claude_after["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "echo keep")
             agy_after = json.loads((repo / ".agents/hooks.json").read_text())
             self.assertEqual(agy_after, {"other-hook": {"enabled": True}})
+
+            # Codex hook install & uninstall
+            codex_inst = subprocess.run([sys.executable, "-B", str(FLOW), "install-hooks", "--target", "codex"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(codex_inst.returncode, 0, codex_inst.stderr)
+            codex_cfg = json.loads((repo / ".codex/hooks.json").read_text())
+            self.assertIn("guard.py", codex_cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+            codex_rem = subprocess.run([sys.executable, "-B", str(FLOW), "install-hooks", "--target", "codex", "--uninstall"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(codex_rem.returncode, 0, codex_rem.stderr)
+            self.assertEqual(json.loads((repo / ".codex/hooks.json").read_text()), {})
+
+    def test_install_and_uninstall_agents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp)
+            dry = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--target", "all", "--dry-run"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn("would install 4 claude subagent(s)", dry.stdout)
+            self.assertFalse((repo / ".claude/agents").exists())
+
+            inst = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--target", "all"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(inst.returncode, 0, inst.stderr)
+            for folder in (".claude/agents", ".agents/agents", ".codex/agents"):
+                installed = sorted(p.name for p in (repo / folder).glob("triplepstack-*.md"))
+                self.assertEqual(len(installed), 4, folder)
+
+            rem = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--target", "all", "--uninstall"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(rem.returncode, 0, rem.stderr)
+            for folder in (".claude/agents", ".agents/agents", ".codex/agents"):
+                self.assertEqual(list((repo / folder).glob("triplepstack-*.md")), [], folder)
 
 
 if __name__ == "__main__":

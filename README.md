@@ -1,31 +1,39 @@
 # triplepstack
 
-Three modular, script-verified skills for **Antigravity, Claude Code, and Codex**—with deterministic gate scripts and an empirical A/B eval harness.
+Three modular, script-verified skills for **Antigravity, Claude Code, and Codex**—with native plugin manifests, isolated subagents, deterministic gate scripts, and a live-tested polyglot evaluation harness.
 
-The agent does the work. Deterministic scripts check it: real tests must pass on the exact current git tree, findings must be proven fixed after code changes, and migration quotes must exist at `file:line`.
+The agent does the work. Deterministic scripts check it: real tests must pass on the exact current git tree, `done_when` proof citations must match passing runs in `.flow/proof.json`, findings must be proven fixed after code changes, and migration quotes must exist at `file:line`.
 
 ```mermaid
 flowchart LR
   I[Idea] -->|triplepstack-greenfield| T[Tickets]
   O[Old project] -->|triplepstack-migration| T
-  T -->|triplepstack-flow| E[Explore] --> R[Refine] --> P[Plan] --> B[Implement] --> F[Proof] --> V[Review] --> X[Fix] --> A[Audit] --> M[Pull request]
+  T -->|triplepstack-flow| E[Explore] --> R[Refine] --> P[Plan] --> B[Implement] --> F[Proof] --> V[Review] --> X[Fix] --> A[Audit] --> M[Pull request] --> C[Compound]
 ```
 
-## Modular Skills & Agents
+## Modular Skills, Subagents & Hooks
 
 | Component | Purpose |
 |---|---|
-| `triplepstack-flow` | 9-stage (or custom subset) delivery workflow from request or Jira/Linear/GitHub ticket to proven, reviewed PR, with `flow status` session resumption |
+| `triplepstack-flow` | 9-stage (or custom subset) delivery workflow from request or Jira/Linear/GitHub ticket to proven, reviewed draft PR, plus `flow status` resumption, `flow worktree`, and `flow compound` institutional memory |
 | `triplepstack-greenfield` | Product discovery interview → confirmed flows → verifiable user stories → idempotent tracker export |
 | `triplepstack-migration` | Legacy codebase inventory → code-quoted rules, caveats, bugs & security findings → parity-testable specs & export |
 | `agents/triplepstack-reviewer.md` | Read-only subagent (`Read`/`Grep`/`Glob`, `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 6 isolated review |
 | `agents/triplepstack-auditor.md` | Read-only subagent (`Read`/`Grep`/`Glob`, `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 8 goal & proof audit |
 | `agents/triplepstack-explorer.md` | Fast read-only scout (`model: haiku`, `effort: low`, `maxTurns: 12`) for broad Stage 1 multi-file exploration |
 | `agents/triplepstack-worker.md` | Worktree-isolated worker (`isolation: worktree`, `effort: medium`, `maxTurns: 25`) for disjoint `parallel` Stage 4 tasks |
+| `PreToolUse` guard (`guard.py`) | Blocks direct writes to `.flow/{proof,findings,baseline}.json` and prompts before remote mutations (`git push`, `gh pr/issue create`, `gh/glab merge`, `acli jira workitem create`, `export --go`) |
 
 ## Install
 
 Requires git and Python 3.9+ (macOS, Linux, or Windows via WSL).
+
+### Option 1: Native plugin (recommended — installs skills, subagents, and `PreToolUse` hooks together)
+
+- **Claude Code:** load directly with `claude --plugin-dir /path/to/triplepstack` or install via your plugin marketplace (`.claude-plugin/plugin.json` + `hooks/hooks.json`, passes `claude plugin validate --strict`).
+- **Antigravity:** place or link the repository under `.agents/plugins/triplepstack` or `~/.gemini/config/plugins/triplepstack` (`plugin.json` + `hooks.json` at plugin root).
+
+### Option 2: `npx skills` (cross-harness skills CLI)
 
 ```sh
 npx skills add tripleP16/triplepstack
@@ -37,16 +45,18 @@ To update later:
 npx skills update
 ```
 
-For optional cross-provider code reviews, install and sign in to `claude` or `codex`. For pull requests, install `gh` or `glab`. Run `flow doctor` to verify your local environment.
-
-For optional harness-level `PreToolUse` guardrails in Claude Code (`.claude/settings.local.json`) and Antigravity (`.agents/hooks.json`)—blocking direct writes to `.flow/proof.json` and `.flow/findings.json` and prompting before `git push`, `gh pr create`, `glab mr create`, and `export --go`—run:
+Because `npx skills add` only installs `skills/*`, register the bundled subagents and optional `PreToolUse` guard hooks for Claude Code, Antigravity, or Codex with:
 
 ```sh
-python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks --dry-run
-python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks
+python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-agents --target claude --dry-run
+python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-agents --target claude
+python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks --target all --dry-run
+python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks --target all
 ```
 
-Pass `--scope user` to install globally, `--target claude|antigravity` to target one harness, or `--uninstall` to remove cleanly.
+Pass `--scope user` to install globally, `--target claude|antigravity|codex|all`, or `--uninstall` to remove cleanly.
+
+For optional cross-provider code reviews, install and sign in to `claude` or `codex`. For pull requests, install `gh` or `glab`. Run `flow doctor` to verify your local environment.
 
 ## Use
 
@@ -60,10 +70,12 @@ All three skills support automatic discovery when relevant, or explicit invocati
 | `triplepstack-flow review` | Fresh-context review of your branch (changes nothing) |
 | `triplepstack-flow why does this test fail` | Failing repro first, root cause, minimal fix, proof |
 | `flow status` | Resumes an in-progress flow: prints current stage, completed gates, open findings, and next stage file |
+| `flow worktree create\|merge\|clean\|list` | Manages isolated git worktrees under `.flow/worktrees/` for parallel tasks or visual before/after checks |
+| `flow compound [--write docs/solutions/...]` | Distills settled invariants, security mitigations, and review lessons into a secret-scrubbed Markdown note for repo memory |
 | `triplepstack-greenfield` | Interviews you, maps flows, writes stories, exports issues |
 | `triplepstack-migration` | Audits an old codebase, quotes every rule/bug, writes specs, exports issues |
 
-Sequential work stays in a single session (avoiding unnecessary 3×–15× multi-agent token burn); subagents are reserved for fresh read-only **Review** (`triplepstack-reviewer`) and **Audit** (`triplepstack-auditor`), broad multi-file **Explore** (`triplepstack-explorer`), and worktree-isolated disjoint `parallel` **Implement** tasks (`triplepstack-worker`). `flow prompt review|audit` writes the exact prompt a CLI reviewer would get (dedicated review or audit guide, goal/criteria, proof summary for audits, schema, and the filtered diff from the base), and `flow record-review` stores the subagent's reply. Cross-provider reviews (`flow review claude|codex`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo, no `.env`/key files, and no repo agent instruction files) whenever configured or installed.
+Sequential work stays in a single session (avoiding unnecessary 3×–15× multi-agent token burn); subagents are reserved for fresh read-only **Review** (`triplepstack-reviewer`) and **Audit** (`triplepstack-auditor`), broad multi-file **Explore** (`triplepstack-explorer`), and worktree-isolated disjoint `parallel` **Implement** tasks (`triplepstack-worker`). `flow prompt review|audit` writes the exact prompt a CLI reviewer would get (dedicated review or audit guide, goal/criteria, proof summary for audits, schema, and the filtered diff from the base), and `flow record-review` stores the subagent's reply. Cross-provider reviews (`flow review claude|codex`) run inside clean `git checkout-index` snapshots (no `.git` pointer, no `.env`/key files while keeping `.env.example`, immune to `.gitattributes` `export-ignore`, and no repo agent instruction files) whenever configured or installed.
 
 ## Stacks
 
@@ -124,7 +136,7 @@ python3 <skills-dir>/triplepstack-flow/scripts/flow.py version
 
 ## Testing & Empirical Evals
 
-Run unit tests, release consistency checks, and eval fixture dry-runs:
+Run unit tests (186 tests across 9 suites), release consistency checks, and polyglot eval dry-runs (5 multi-file repos + 10 smoke fixtures + 29 trigger cases):
 
 ```sh
 python3 tools/release.py check
@@ -132,17 +144,23 @@ python3 tests/run.py
 python3 evals/run_eval.py --dry-run
 ```
 
-Run live reviewer smoke checks, skill trigger/routing evals, and baseline vs. `triplepstack-flow` A/B benchmarks with token/cost telemetry (see [`evals/README.md`](evals/README.md)):
+Run live reviewer smoke checks, distractor-hardened trigger evals, and paired baseline vs. `triplepstack-flow` A/B benchmarks on realistic multi-file Python & TypeScript 7 repos (see [`evals/README.md`](evals/README.md) and [`evals/BENCHMARK.md`](evals/BENCHMARK.md)):
 
 ```sh
 python3 evals/run_eval.py --live-review claude
-python3 evals/run_eval.py --trigger-eval --provider claude --out evals/triggers-results.json
-python3 evals/run_eval.py --provider claude --task all --trials 3 --out evals/results.json
+python3 evals/run_eval.py --trigger-eval --provider claude --model sonnet --out evals/results-triggers.json
+python3 evals/run_eval.py --provider claude --suite repos --flow-mode full --model sonnet --task all --out evals/results-ab.json
 ```
+
+**Recorded live results (`claude` 2.1.356 / `sonnet`, 2026-12-23):**
+- `claude plugin validate --strict`: **PASS** (0 errors, 0 warnings; 3 skills, 4 subagents, 1 `PreToolUse` hook).
+- `--live-review claude`: **PASS** (12.6s, 4/4 real findings including Python `<3.11` stack advice).
+- `--trigger-eval` (29 prompts + 6 competing distractors): **29/29 (100% accuracy, 0% negative FPR, 1.00 F1 across all 3 skills)**.
+- `--suite repos --flow-mode full` (5 multi-file Python & TypeScript 7 repos): **5/5 hidden verify pass, 5/5 `tsc`/repo tests pass, 5/5 `flow check proof` READY, 0% weakened tests**, and isolated subagent reviews caught real out-of-spec security/DoS bugs missed by baseline (`NaN` lease expiry DoS, mutable share-link un-revocation, viewer→owner escalation, TOCTOU DNS-rebinding escalation) at ~4.1× baseline token/cost (see [`evals/BENCHMARK.md`](evals/BENCHMARK.md)).
 
 ## Not tested live yet
 
-- Live A/B eval trajectories across `claude` and `codex`, opening real PRs, and creating real Jira/Linear tickets (automated CI runs unit tests + `evals/run_eval.py --dry-run`; run `--live-review` and `--provider` locally with authenticated CLIs before tagging `1.0.0`).
+- Live Codex CLI trajectories, multi-trial (`--trials 3`) variance runs, opening real PRs, and creating real Jira/Linear tickets.
 - Dart and Flutter advice is derived from official docs and source code without running Dart/Flutter toolchains in CI.
 
 ## Thanks

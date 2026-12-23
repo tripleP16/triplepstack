@@ -46,7 +46,7 @@ If the user skips a stage, do as they say. If that leaves a risky change without
 
 `flow check <refine|plan|proof|fix|audit|pr>` ends the stage of that name, for the stages chosen in this run. A gate is passed when it prints READY. Otherwise fix the cause it names and run it again.
 
-Record proof only through `flow run`, and update review findings only through `flow mark <ID> <fixed|rejected|skipped> --note "<proof>"`. `.flow/proof.json`, `.flow/findings.json`, and `.flow/baseline.json` are written by the script alone; never downgrade `kind`, `checks`, `risk`, `size`, `stages`, or `tickets` in `brief.json` after `flow start`. For hard harness-level enforcement in Claude Code or Antigravity, the user can opt in with `flow install-hooks`.
+Record proof only through `flow run`, and update review findings only through `flow mark <ID> <fixed|rejected|skipped> --note "<proof>"`. `.flow/proof.json`, `.flow/findings.json`, and `.flow/baseline.json` are written by the script alone; never downgrade `kind`, `checks`, `risk`, `size`, `stages`, or `tickets` in `brief.json` after `flow start`. If installed via `npx skills add` rather than a native plugin, run `flow install-agents` and `flow install-hooks` to register the subagents and `PreToolUse` guardrails.
 
 ## Anti-rationalization
 

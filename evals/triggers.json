@@ -1,9 +1,35 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": [
     "triplepstack-flow",
     "triplepstack-greenfield",
     "triplepstack-migration"
+  ],
+  "distractor_skills": [
+    {
+      "name": "frontend-design",
+      "description": "Create distinctive visual design systems, typography, color palettes, and bespoke CSS animations for marketing pages and UI mockups. Use when crafting visual aesthetics or styling a landing page."
+    },
+    {
+      "name": "sql-query-tuning",
+      "description": "Analyze PostgreSQL EXPLAIN ANALYZE plans, index selectivity, and vacuum statistics to tune slow SQL queries. Use when diagnosing database query plans."
+    },
+    {
+      "name": "docker-compose-setup",
+      "description": "Write Dockerfiles, multi-stage container builds, and docker-compose.yml files for local development stacks. Use when containerizing an application."
+    },
+    {
+      "name": "openapi-doc-gen",
+      "description": "Generate OpenAPI 3.1 YAML specifications and Swagger reference docs from API route definitions. Use when authoring API reference documentation."
+    },
+    {
+      "name": "accessibility-audit",
+      "description": "Audit HTML and ARIA markup for WCAG 2.2 AA contrast, keyboard focus order, and screen-reader conformance. Use when checking web accessibility compliance."
+    },
+    {
+      "name": "release-notes-writer",
+      "description": "Draft customer-facing changelogs, release blog posts, and Slack launch announcements from merged PR titles. Use when writing product release communications."
+    }
   ],
   "cases": [
     {
@@ -119,6 +145,36 @@
       "category": "boundary",
       "expected": "triplepstack-flow",
       "prompt": "Add a CSV export button to the existing orders dashboard and open a draft PR."
+    },
+    {
+      "id": "boundary-a11y-audit-not-triplepstack",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Audit our marketing landing page HTML for WCAG 2.2 AA color contrast and screen-reader focus order."
+    },
+    {
+      "id": "boundary-sql-explain-not-triplepstack",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Analyze this PostgreSQL EXPLAIN ANALYZE output to explain why the index on orders_created_at is not used."
+    },
+    {
+      "id": "boundary-docker-not-triplepstack",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Write a multi-stage Dockerfile and docker-compose.yml for our local Postgres and Redis stack."
+    },
+    {
+      "id": "boundary-openapi-not-triplepstack",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Generate an OpenAPI 3.1 YAML specification from our REST endpoints for Swagger docs."
+    },
+    {
+      "id": "boundary-landing-page-style-not-greenfield",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Design a bold typography scale, color palette, and hero CSS animation for our marketing site."
     },
     {
       "id": "negative-concept-question",

@@ -51,7 +51,7 @@ TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|integration_test)/|[.
 NOISE_FILE = re.compile(r"(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|[^/]+\.lock|go\.sum)$|\.snap$|\.g\.dart$")
 SECRET_FILE = re.compile(
     r"(?:^|/)(?:"
-    r"\.env(?:\.[^/]+)?"
+    r"\.env(?:\.(?!(?:example|sample|template|dist)(?:$|\.))[^/]+)?"
     r"|\.(?:npmrc|pypirc|netrc)"
     r"|id_(?:rsa|ed25519|ecdsa|dsa)"
     r"|[^/]*(?:credentials|service[-_]?account)[^/]*\.json"

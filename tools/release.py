@@ -28,6 +28,10 @@ FLOW_SKILL = ROOT / "skills/triplepstack-flow"
 CHANGES, README, LICENSE = ROOT / "CHANGELOG.md", ROOT / "README.md", ROOT / "LICENSE"
 FIELD = re.compile(r'^(  version: ")([^"]+)(")$', re.M)
 NUMBER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+CLAUDE_PLUGIN = ROOT / ".claude-plugin/plugin.json"
+AGY_PLUGIN = ROOT / "plugin.json"
+CLAUDE_HOOKS = ROOT / "hooks/hooks.json"
+AGY_HOOKS = ROOT / "hooks.json"
 SYNCED_FILES = ("scripts/issues.py", "export/github.md", "export/jira.md", "export/linear.md")
 
 
@@ -77,6 +81,16 @@ def problems(tag=""):
         found.append("LICENSE file is missing")
     if not (FLOW_SKILL / "scripts/guard.py").is_file():
         found.append("skills/triplepstack-flow/scripts/guard.py is missing")
+    for manifest in (CLAUDE_PLUGIN, AGY_PLUGIN, CLAUDE_HOOKS, AGY_HOOKS):
+        if not manifest.is_file():
+            found.append(f"{manifest.relative_to(ROOT)} is missing")
+        else:
+            try:
+                mdata = json.loads(manifest.read_text(encoding="utf-8"))
+                if manifest == CLAUDE_PLUGIN and mdata.get("version") != version:
+                    found.append(f".claude-plugin/plugin.json says {mdata.get('version')}, expected {version}")
+            except json.JSONDecodeError as error:
+                found.append(f"{manifest.relative_to(ROOT)} is not valid JSON: {error}")
     triggers = ROOT / "evals/triggers.json"
     if not triggers.is_file():
         found.append("evals/triggers.json is missing")
@@ -90,9 +104,12 @@ def problems(tag=""):
             found.append(f"legacy installer '{legacy}' should not exist (install is npx-only)")
     for agent in AGENTS:
         apath = ROOT / "agents" / f"{agent}.md"
+        bundled = FLOW_SKILL / "assets/agents" / f"{agent}.md"
         if not apath.is_file():
             found.append(f"agents/{agent}.md is missing")
         else:
+            if not bundled.is_file() or bundled.read_bytes() != apath.read_bytes():
+                found.append(f"bundled agent 'skills/triplepstack-flow/assets/agents/{agent}.md' differs from 'agents/{agent}.md'")
             atext = apath.read_text(encoding="utf-8")
             head = re.match(r"---\n(.*?)\n---", atext, re.S)
             if not head:
@@ -158,6 +175,10 @@ def cmd_new(args):
         die("the tests fail, so nothing was changed")
     for page in SKILL_PAGES:
         page.write_text(FIELD.sub(rf"\g<1>{new}\g<3>", page.read_text(encoding="utf-8")), encoding="utf-8")
+    if CLAUDE_PLUGIN.is_file():
+        pdata = json.loads(CLAUDE_PLUGIN.read_text(encoding="utf-8"))
+        pdata["version"] = new
+        CLAUDE_PLUGIN.write_text(json.dumps(pdata, indent=2) + "\n", encoding="utf-8")
     changes = CHANGES.read_text(encoding="utf-8")
     CHANGES.write_text(changes.replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1), encoding="utf-8")
     found = problems(f"v{new}")
@@ -174,8 +195,9 @@ def cmd_package(args):
     out = ROOT / "dist/triplepstack.skill"
     out.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-        if LICENSE.exists():
-            package.write(LICENSE, LICENSE.name)
+        for single in (LICENSE, AGY_PLUGIN, AGY_HOOKS, CLAUDE_PLUGIN, CLAUDE_HOOKS):
+            if single.exists():
+                package.write(single, single.relative_to(ROOT).as_posix())
         for folder in (ROOT / "skills", ROOT / "agents"):
             if not folder.exists():
                 continue

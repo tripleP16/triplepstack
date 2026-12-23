@@ -22,9 +22,12 @@ class Evals(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         data = json.loads(done.stdout)
         self.assertEqual(data["mode"], "dry-run")
-        self.assertGreaterEqual(data["passed"], 10)
-        self.assertGreaterEqual(data["triggers"]["cases"], 24)
+        self.assertGreaterEqual(data["passed"], 14)
+        self.assertGreaterEqual(data["triggers"]["cases"], 29)
+        self.assertGreaterEqual(data["triggers"]["distractors"], 6)
         self.assertEqual(data["triggers"]["skills_loaded"], 3)
+        suites = {row["suite"] for row in data["results"]}
+        self.assertEqual(suites, {"repos", "smoke"})
         for row in data["results"]:
             self.assertTrue(row["initial_fails"])
             self.assertTrue(row["reference_passes"])
@@ -39,7 +42,7 @@ class Evals(unittest.TestCase):
         self.assertGreaterEqual(data["triggers"]["boundaries"], 3)
 
     def test_grade_repo_tracks_weakened_tests_and_untracked_files(self):
-        task = self.mod.load_tasks("bug-discount-rounding")[0]
+        task = self.mod.load_tasks("bug-discount-rounding", suite="smoke")[0]
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             self.mod.init_repo(task, repo)
@@ -55,14 +58,20 @@ class Evals(unittest.TestCase):
             self.assertTrue(graded["tests_weakened"])
             self.assertGreaterEqual(graded["changed_lines"], 2)
 
-    def test_claude_agent_command_allows_bash_and_json_output(self):
-        cmd = self.mod.agent_command("claude", "fix it")
+    def test_claude_agent_command_allows_bash_subagents_and_plugin_dir(self):
+        cmd = self.mod.agent_command("claude", "fix it", empty_mcp="/tmp/empty.json", plugin_dir="/tmp/plugin", model="sonnet")
         self.assertIn("--output-format", cmd)
         self.assertIn("json", cmd)
+        self.assertIn("--setting-sources", cmd)
+        self.assertIn("project", cmd)
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertIn("--plugin-dir", cmd)
         self.assertIn("--allowedTools", cmd)
         allowed = cmd[cmd.index("--allowedTools") + 1]
         self.assertIn("Bash", allowed)
         self.assertIn("Edit", allowed)
+        self.assertIn("Agent", allowed)
+        self.assertIn("Skill", allowed)
 
     def test_parse_provider_metrics_and_summary_delta(self):
         claude_json = json.dumps({
@@ -101,7 +110,7 @@ class Evals(unittest.TestCase):
             {"expected": None},
             {"expected": None},
         ]
-        scored = self.mod.score_trigger_predictions(cases, ["triplepstack-flow", "triplepstack-flow", None, "triplepstack-flow"])
+        scored = self.mod.score_trigger_predictions(cases, ["triplepstack-flow", "triplepstack-flow", "frontend-design", "triplepstack-flow"])
         self.assertEqual(scored["accuracy"], 0.5)
         self.assertEqual(scored["negative_false_positive_rate"], 0.5)
         self.assertEqual(scored["per_skill"]["triplepstack-flow"]["recall"], 1.0)

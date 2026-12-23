@@ -1,0 +1,12 @@
+{
+  "name": "rbac-document-vault",
+  "version": "1.2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/vault.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

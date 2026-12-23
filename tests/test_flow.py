@@ -896,6 +896,72 @@ class End(Review):
             p.write_text(text)
             self.no("pr", "blank")
 
+    def test_snapshot_preserves_env_example_and_export_ignored_tests(self):
+        self.brief()
+        (self.r / ".gitattributes").write_text("tests/ export-ignore\n")
+        (self.r / ".env.example").write_text("API_URL=https://example.com\n")
+        (self.r / ".env.local").write_text("REAL_SECRET=topsecret123\n")
+        (self.r / "new.py").write_text("x = 1\n")
+        body = (
+            f"#!{sys.executable}\nimport json, os, sys, pathlib\n"
+            "text = sys.stdin.read()\n"
+            f"pathlib.Path({str(Path(self.t.name) / 'seen.json')!r}).write_text(json.dumps(dict("
+            "has_tests=pathlib.Path('tests/test_cart.py').exists(), "
+            "has_example=pathlib.Path('.env.example').exists(), "
+            "has_local=pathlib.Path('.env.local').exists(), "
+            "stdin=text)))\n"
+            "print(json.dumps({'type': 'result', 'result': '', 'structured_output': {'findings': []}}))\n"
+        )
+        r = self.flow("review", "claude", env=self.fake("claude", body=body))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        seen = json.loads(Path(self.seen).read_text())
+        self.assertTrue(seen["has_tests"], "export-ignore in .gitattributes must not strip tests/ from reviewer snapshot")
+        self.assertTrue(seen["has_example"], ".env.example must stay visible in snapshot")
+        self.assertFalse(seen["has_local"], ".env.local must remain excluded")
+        self.assertIn("API_URL=https://example.com", seen["stdin"])
+        self.assertNotIn("topsecret123", seen["stdin"])
+
+    def test_gate_audit_validates_cited_proof_numbers(self):
+        self.brief(done_when=[{"text": "x", "proof": "proof 99"}])
+        self.change(1)
+        self.flow("review", "codex", env=self.fake("codex", ()))
+        self.flow("review", "codex", "--mode", "audit", env=self.fake("codex", ()))
+        self.no("audit", "cites proof 99, which does not exist")
+        # Citing a failed run (proof 2 is the failing mutation run) must fail gate_audit.
+        self.brief(done_when=[{"text": "x", "proof": "proof 2"}])
+        self.no("audit", "cites proof 2, which failed")
+        # Citing the passing test run (proof 1) succeeds.
+        self.brief(done_when=[{"text": "x", "proof": "proof 1"}])
+        self.ok("audit")
+
+    def test_worktree_lifecycle_and_compound(self):
+        self.brief(goal="Fix token=sk_live_secret123456 leak", risk=["login"], threats=[{"threat": "leak", "task": "T1", "check": "test_leak"}])
+        r_create = self.flow("worktree", "create", "task-a")
+        self.assertEqual(r_create.returncode, 0, r_create.stderr)
+        wt_dir = self.r / ".flow/worktrees/task-a"
+        self.assertTrue(wt_dir.is_dir())
+        self.assertIn("task-a", self.flow("worktree", "list").stdout)
+        # Uncommitted edit blocks merge.
+        (wt_dir / "feature_a.py").write_text("VAL = 42\n")
+        self.assertNotEqual(self.flow("worktree", "merge", "task-a").returncode, 0)
+        sh("git add feature_a.py && git commit -qm 'add feature_a'", wt_dir)
+        r_merge = self.flow("worktree", "merge", "task-a")
+        self.assertEqual(r_merge.returncode, 0, r_merge.stderr)
+        self.assertTrue((self.r / "feature_a.py").is_file())
+        r_clean = self.flow("worktree", "clean", "task-a")
+        self.assertEqual(r_clean.returncode, 0, r_clean.stderr)
+        self.assertFalse(wt_dir.exists())
+
+        # Compound scrubs secrets and writes inside repo only.
+        comp = self.flow("compound")
+        self.assertEqual(comp.returncode, 0, comp.stderr)
+        self.assertNotIn("sk_live_secret123456", comp.stdout)
+        self.assertIn("[REDACTED]", comp.stdout)
+        self.assertNotEqual(self.flow("compound", "--write", "../escape.md").returncode, 0)
+        w = self.flow("compound", "--write", "docs/solutions/test-note.md")
+        self.assertEqual(w.returncode, 0, w.stderr)
+        self.assertTrue((self.r / "docs/solutions/test-note.md").is_file())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -16,3 +16,4 @@ Check two things apart: is it **the right thing** (matches the goal, nothing mis
 - No praise, summaries, or filler. Skip what a linter or formatter already reports. No findings is a valid answer.
 - Look hard at the tests: would they fail if the new code were wrong?
 - Flag comments that repeat the code, dead code, copies of an existing helper, and options nobody asked for.
+- Stay inside the goal: never ask for new public APIs or out-of-scope features, and mark optional refactors `could` rather than `soft`.

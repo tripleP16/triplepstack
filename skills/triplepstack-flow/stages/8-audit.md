@@ -3,7 +3,7 @@
 A fresh reader that did not write the code checks the finished work against the user's real goal.
 
 1. Compare the result with the user's first request, and with the ticket if there is one, not only with the plan. Does it solve the real problem?
-2. For each `done_when` item in the brief, set `proof` to the proof number, file or recording that shows it.
+2. Before generating the audit prompt, update every `done_when` item in `.flow/brief.json` so `proof` points to the **latest passing** proof run number on the current tree (or a current artifact/recording), avoiding a wasted audit round over stale links.
 3. Run the audit in an isolated context (using `references/audit-guide.md` and the recorded proof run summary automatically embedded by `flow`):
    - If `flow settings` configures `audit` tools (or a second provider CLI is installed and allowed), run `flow review <auditor> --mode audit`.
    - Otherwise run `flow prompt audit`, spawn the read-only `triplepstack-auditor` subagent (or a fresh read-only subagent) with only `.flow/audit-prompt.md`, and record its JSON via `flow record-review --reviewer subagent --mode audit`.

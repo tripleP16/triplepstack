@@ -18,6 +18,15 @@ on:
           - live-review
           - trigger-eval
           - ab
+      suite:
+        description: "Benchmark suite (only used in ab mode)"
+        required: false
+        type: choice
+        default: repos
+        options:
+          - repos
+          - smoke
+          - all
       task:
         description: "Task id or 'all' (only used in ab mode)"
         required: false
@@ -38,7 +47,7 @@ jobs:
           python-version: "3.14"
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
       - name: Install provider CLI
         run: |
           case "${{ inputs.provider }}" in
@@ -57,7 +66,7 @@ jobs:
           elif [ "${{ inputs.mode }}" = "trigger-eval" ]; then
             python evals/run_eval.py --trigger-eval --provider "${{ inputs.provider }}" --out eval-result.json
           else
-            python evals/run_eval.py --provider "${{ inputs.provider }}" --task "${{ inputs.task }}" --out eval-result.json
+            python evals/run_eval.py --provider "${{ inputs.provider }}" --suite "${{ inputs.suite }}" --task "${{ inputs.task }}" --out eval-result.json
           fi
       - uses: actions/upload-artifact@v4
         if: always()
