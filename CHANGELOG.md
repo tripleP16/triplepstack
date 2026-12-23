@@ -21,6 +21,7 @@ Modular v0.2 refactor: composable `agentskills.io` skills, hardened enforcement 
 
 ### Added
 
+- Native Antigravity plugin packaging (`plugin.json` and `hooks.json` at repo root, plus `~/.gemini/config/plugins/triplepstack` installation in `scripts/install.sh`) and dual-protocol Antigravity + Claude Code support in `hooks/guard.py`.
 - `hooks/guard.py` and `hooks/hooks.json` (`PreToolUse` harness hook) blocking direct agent writes to `.flow/proof.json` and `.flow/findings.json`, and requiring confirmation on `git push`, `gh pr create`, `glab mr create`, and `export --go`.
 - `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` for standard plugin installation.
 - `flow mark <ID> <fixed|rejected|skipped> --note "..."` and `flow record-review` CLI subcommands.

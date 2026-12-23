@@ -1,4 +1,4 @@
-"""Tests for hooks/guard.py PreToolUse tamper and remote-mutation guard."""
+"""Tests for hooks/guard.py PreToolUse tamper and remote-mutation guard (Antigravity + Claude Code)."""
 import json
 import os
 import subprocess
@@ -13,16 +13,16 @@ def check_hook(event, extra_env=None):
     env = {**os.environ, **(extra_env or {})}
     done = subprocess.run([sys.executable, "-B", str(GUARD)], input=json.dumps(event), capture_output=True, text=True, env=env)
     assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
+    return json.loads(done.stdout) if done.stdout.strip() else None
 
 
-class GuardHook(unittest.TestCase):
+class ClaudeGuardHook(unittest.TestCase):
     def test_denies_direct_writes_to_proof_and_findings(self):
         for tool in ("Write", "Edit", "MultiEdit"):
             for path in (".flow/proof.json", "/tmp/repo/.flow/findings.json"):
                 res = check_hook({"tool_name": tool, "tool_input": {"file_path": path}})
                 self.assertIsNotNone(res)
-                self.assertEqual(res["permissionDecision"], "deny")
+                self.assertEqual(res["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_allows_normal_writes_including_brief_and_plan(self):
         for path in (".flow/brief.json", ".flow/plan.json", ".flow/pr.md", "src/app.py"):
@@ -37,7 +37,7 @@ class GuardHook(unittest.TestCase):
         ):
             res = check_hook({"tool_name": "Bash", "tool_input": {"command": cmd}})
             self.assertIsNotNone(res, cmd)
-            self.assertEqual(res["permissionDecision"], "deny", cmd)
+            self.assertEqual(res["hookSpecificOutput"]["permissionDecision"], "deny", cmd)
 
     def test_allows_flow_cli_commands(self):
         for cmd in (
@@ -59,9 +59,37 @@ class GuardHook(unittest.TestCase):
         ):
             res = check_hook({"tool_name": "Bash", "tool_input": {"command": cmd}})
             self.assertIsNotNone(res, cmd)
-            self.assertEqual(res["permissionDecision"], "ask", cmd)
-            # Explicit override env var permits execution after confirmation.
+            self.assertEqual(res["hookSpecificOutput"]["permissionDecision"], "ask", cmd)
             self.assertIsNone(check_hook({"tool_name": "Bash", "tool_input": {"command": cmd}}, {"TRIPLEPSTACK_ALLOW_REMOTE": "1"}))
+
+
+class AntigravityGuardHook(unittest.TestCase):
+    def agy(self, name, args):
+        return {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_1", "name": name, "args": args}, "cwd": "/tmp/repo"}
+
+    def test_denies_protected_writes_with_strict_protojson(self):
+        for name, key in (("write_file", "Path"), ("edit_file", "Path"), ("write_to_file", "TargetFile"), ("replace_file_content", "TargetFile")):
+            for path in (".flow/proof.json", "/tmp/repo/.flow/findings.json"):
+                res = check_hook(self.agy(name, {key: path}))
+                self.assertIsNotNone(res)
+                self.assertEqual(set(res), {"decision", "reason"})
+                self.assertEqual(res["decision"], "deny")
+
+    def test_allows_normal_antigravity_tool_calls(self):
+        self.assertIsNone(check_hook(self.agy("write_file", {"Path": "/tmp/repo/.flow/brief.json"})))
+        self.assertIsNone(check_hook(self.agy("run_command", {"CommandLine": "python3 flow.py run --kind test -- pytest"})))
+
+    def test_denies_protected_run_command_and_force_asks_remote_ops(self):
+        res = check_hook(self.agy("run_command", {"CommandLine": "echo '[]' > .flow/proof.json"}))
+        self.assertEqual(set(res), {"decision", "reason"})
+        self.assertEqual(res["decision"], "deny")
+
+        for cmd in ("git push -u origin feat", "gh pr create --draft", "python3 green.py export --to github --where a/b --go abc123"):
+            res = check_hook(self.agy("run_command", {"CommandLine": cmd}))
+            self.assertIsNotNone(res, cmd)
+            self.assertEqual(set(res), {"decision", "reason"})
+            self.assertEqual(res["decision"], "force_ask", cmd)
+            self.assertIsNone(check_hook(self.agy("run_command", {"CommandLine": cmd}), {"TRIPLEPSTACK_ALLOW_REMOTE": "1"}))
 
 
 if __name__ == "__main__":

@@ -85,6 +85,7 @@ class Release(Copy):
         self.assertEqual(done.returncode, 0, done.stderr)
         for skill in SKILLS:
             self.assertEqual(self.version(skill), "8.0.0")
+        self.assertEqual(json.loads((self.repo / "plugin.json").read_text())["version"], "8.0.0")
         self.assertEqual(json.loads((self.repo / ".claude-plugin/plugin.json").read_text())["version"], "8.0.0")
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("tag", "--points-at", "HEAD"), "v8.0.0")
@@ -111,6 +112,8 @@ class Release(Copy):
         for skill in SKILLS:
             self.assertIn(f"skills/{skill}/SKILL.md", names)
         self.assertIn("hooks/guard.py", names)
+        self.assertIn("plugin.json", names)
+        self.assertIn("hooks.json", names)
         self.assertIn(".claude-plugin/plugin.json", names)
         self.assertIn("LICENSE", names)
         self.assertFalse([n for n in names if "pycache" in n])
@@ -126,10 +129,15 @@ class Install(Copy):
         return sorted(p.parent.relative_to(self.home).as_posix() for p in self.home.rglob("SKILL.md") if "backup" not in p.parts)
 
     def test_first_time_and_update(self):
-        expected = sorted(f"{root}/skills/{s}" for root in (".agents", ".claude") for s in SKILLS)
+        expected = sorted(
+            [*(f"{root}/skills/{s}" for root in (".agents", ".claude") for s in SKILLS), *(f".gemini/config/plugins/triplepstack/skills/{s}" for s in SKILLS)]
+        )
         self.assertIn(f"triplepstack {self.version()} installed", self.install())
         self.assertEqual(self.skills(), expected)
         self.assertTrue((self.home / ".triplepstack/hooks/guard.py").is_file())
+        self.assertTrue((self.home / ".gemini/config/plugins/triplepstack/plugin.json").is_file())
+        self.assertTrue((self.home / ".gemini/config/plugins/triplepstack/hooks.json").is_file())
+        self.assertTrue((self.home / ".gemini/config/plugins/triplepstack/hooks/guard.py").is_file())
         (self.home / ".triplepstack/settings.json").write_text("{}")
         for skill in SKILLS:
             self.edit(f"skills/{skill}/SKILL.md", self.version(skill), "8.0.0")
@@ -157,7 +165,11 @@ class Install(Copy):
         (self.home / ".prod-flow/settings.json").write_text('{"tracker": "linear"}')
         out = self.install()
         self.assertIn("moved your settings", out)
-        expected = sorted([*(f"{root}/skills/{s}" for root in (".agents", ".claude") for s in SKILLS), ".claude/skills/migration-notes"])
+        expected = sorted([
+            *(f"{root}/skills/{s}" for root in (".agents", ".claude") for s in SKILLS),
+            *(f".gemini/config/plugins/triplepstack/skills/{s}" for s in SKILLS),
+            ".claude/skills/migration-notes",
+        ])
         self.assertEqual(self.skills(), expected)
         self.assertIn("linear", (self.home / ".triplepstack/settings.json").read_text())
         self.assertFalse((self.home / ".prod-flow").exists())
