@@ -22,14 +22,3 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python tools/release.py check
       - run: python tests/run.py
-
-  macos-installer:
-    if: github.event_name == 'push'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - run: python tools/release.py check
-      - run: python tests/test_release.py
