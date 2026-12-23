@@ -27,28 +27,36 @@ SKIP_MARK = re.compile(
     r"|@(?:pytest\.mark\.(?:skip|xfail)|unittest\.skip|Disabled|Ignore)\b|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|\bskip:\s*true\b"
 )
 DUMMY_ASSERT = re.compile(
-    r"\bassert\s+(?:True|1\s*==\s*1)\s*(?:#.*)?$|\bassertTrue\s*\(\s*True\s*\)"
+    r"\bassert\s+(?:True|1\s*==\s*1|0\s*==\s*0)\s*(?:#.*)?$|\bassertTrue\s*\(\s*True\s*\)|\bassertIsNotNone\s*\(\s*True\s*\)"
+    r"|\bassertNotEqual\s*\(\s*1\s*,\s*2\s*\)"
     r"|\bexpect\s*\(\s*true\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*true\s*\)"
     r"|\bexpect\s*\(\s*1\s*\)\s*\.\s*(?:toBe|toEqual)\s*\(\s*1\s*\)"
 )
 PARAM_TEST = re.compile(
-    r"@pytest\.mark\.parametrize\b|\b(?:test|it|describe)\.each\b|\bself\.subTest\s*\(|\[(?:InlineData|TestCase)\b|\bt\.Run\s*\("
+    r"@pytest\.mark\.parametrize\b|\b(?:test|it|describe)\.each\b|\bself\.subTest\s*\(|\[(?:InlineData|TestCase)\b|\bt\.Run\s*\(|\bfor\s+.*:=\s*range\b"
 )
 ASSERT_LINE = re.compile(
-    r"assert|expect\(|should|\bt\.(?:Error|Fatal|Fail)|\b(?:require|assert)\.\w+\(|\bassert(?:_eq|_ne)?!"
+    r"assert|expect\(|should|\bt\.(?:Error|Fatal|Fail)|\b(?:require|assert)\.\w+\(|\bassert(?:_eq|_ne)?!|\bverify\("
 )
-NOOP_CMD = re.compile(r"^\s*(?:(?:(?:/usr)?/bin/)?true\b.*|:|exit\s+0\b.*|echo\b.*|printf\b.*)\s*$")
+NOOP_CMD = re.compile(
+    r"^\s*(?:(?:(?:/usr)?/bin/)?true\b.*|:|exit\s+0\b.*|echo\b.*|printf\b.*)\s*$"
+    r"|\|\|\s*(?:(?:(?:/usr)?/bin/)?true\b|:|exit\s+0\b|echo\b|printf\b)"
+    r"|;\s*(?:(?:(?:/usr)?/bin/)?true\b|:|exit\s+0\b)\s*$"
+    r"|^\s*python3?(?:\.\d+)?\s+(?:-\S+\s+)*-c\s+['\"]\s*(?:pass|\.\.\.|(?:sys\.)?exit\s*\(\s*0?\s*\))?\s*['\"]\s*$"
+    r"|^\s*node\s+(?:-\S+\s+)*-e\s+['\"]\s*(?:process\.exit\s*\(\s*0?\s*\))?\s*;?\s*['\"]\s*$"
+    r"|^\s*(?:ba|z|da)?sh\s+(?:-\S+\s+)*-c\s+['\"]\s*(?:(?:(?:/usr)?/bin/)?true|:|exit\s+0)\s*['\"]\s*$"
+)
 _WRAPPER_PREFIX = re.compile(r"^(?:[A-Za-z_]\w*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+|(?:(?:/usr)?/bin/)?(?:env|command)\s+)+")
-_TRIVIAL_PYTHON = re.compile(r"^\s*(?:pass|0|None|True|\.\.\.)?\s*$")
+_TRIVIAL_PYTHON = re.compile(r"^\s*(?:pass|0|None|True|\.\.\.|(?:sys\.)?exit\s*\(\s*0?\s*\))?\s*$")
 
 
 def is_noop_cmd(command):
-    """Whether a recorded check command is a no-op stub (including env/sh/python wrappers)."""
+    """Whether a recorded check command is a no-op stub (including chained or wrapped stubs)."""
     text = str(command or "").strip()
     if not text:
         return True
     stripped = _WRAPPER_PREFIX.sub("", text).strip()
-    if NOOP_CMD.match(stripped):
+    if NOOP_CMD.search(stripped):
         return True
     try:
         tokens = shlex.split(stripped)
@@ -93,9 +101,38 @@ def latest(runs, kind):
     return next((r for r in reversed(runs) if r["kind"] == kind), None)
 
 
+def baseline_gaps(root, brief):
+    """Detect unauthorized downgrades in brief.json relative to the immutable .flow/baseline.json written by flow start."""
+    base_spec = load(root, "baseline.json", {})
+    if not isinstance(base_spec, dict) or not base_spec:
+        return []
+    problems = []
+    if base_spec.get("base") and brief.get("base") != base_spec["base"]:
+        problems.append(f"brief.json changed 'base' from '{base_spec['base']}' to '{brief.get('base')}': restore it or run 'flow start' again")
+    if base_spec.get("size") == "full" and brief.get("size") == "small":
+        problems.append("brief.json downgraded 'size' from 'full' to 'small': restore 'full' or run 'flow start' again")
+    if base_spec.get("kind") == "bug" and brief.get("kind") != "bug":
+        problems.append(f"brief.json changed 'kind' from 'bug' to '{brief.get('kind')}': bugs require a failing repro")
+    missing_checks = [c for c in base_spec.get("checks", []) if c not in (brief.get("checks") or [])]
+    if missing_checks:
+        problems.append(f"brief.json removed required check(s) {', '.join(missing_checks)} set at start")
+    missing_risk = [r for r in base_spec.get("risk", []) if r not in (brief.get("risk") or [])]
+    if missing_risk:
+        problems.append(f"brief.json removed risk(s) {', '.join(missing_risk)} set at start")
+    current_stages = set(chosen_stages(brief))
+    missing_stages = [s for s in base_spec.get("stages", []) if s not in current_stages]
+    if missing_stages:
+        problems.append(f"brief.json removed stage(s) {', '.join(missing_stages)} set at start")
+    current_tickets = {t.get("key") for t in brief.get("tickets", []) if isinstance(t, dict)}
+    missing_tickets = [k for k in base_spec.get("tickets", []) if k not in current_tickets]
+    if missing_tickets:
+        problems.append(f"brief.json removed ticket(s) {', '.join(missing_tickets)} set at start")
+    return problems
+
+
 def gate_refine(root):
     brief = load(root, "brief.json")
-    problems = ticket_gaps(root, brief)
+    problems = baseline_gaps(root, brief) + ticket_gaps(root, brief)
     items = {i.get("topic"): i for i in brief.get("checklist", [])}
     for topic in TOPICS:
         if topic not in items:
@@ -128,7 +165,7 @@ def task_cycles(tasks):
 def gate_plan(root):
     brief, plan = load(root, "brief.json"), load(root, "plan.json")
     limit = settings(root)["max_parallel"]
-    tasks, problems = plan.get("tasks", []), gate_refine(root) if "refine" in chosen_stages(brief) else []
+    tasks, problems = plan.get("tasks", []), baseline_gaps(root, brief) + (gate_refine(root) if "refine" in chosen_stages(brief) else [])
     if not tasks:
         problems.append("plan has no tasks")
     ids, seen_ids = set(), set()
@@ -203,6 +240,7 @@ def weakened_tests(root, brief):
 
 def gate_proof(root):
     brief, runs, problems = load(root, "brief.json"), load(root, "proof.json", []), []
+    problems += baseline_gaps(root, brief)
     cfg, tree, needed = settings(root), snapshot_tree(root), brief.get("checks", [])
     must_break = cfg["break_tests"] == "always" or cfg["break_tests"] == "full" and brief.get("size") != "small"
     if not needed:
@@ -232,7 +270,6 @@ def gate_proof(root):
             problems.append("the repro only failed before testing anything (no tests collected, or an import or compile error): "
                             "write the test first, see it fail on the bug itself, then fix")
     broken = latest([r for r in runs if r["tree"] != tree], "mutation")
-    earlier_other_test = latest([r for r in runs if r["kind"] == "test" and r["exit"] == 0 and r["tree"] != tree], "test")
     first_current_test = next((r for r in runs if r["kind"] == "test" and r["exit"] == 0 and r["tree"] == tree), None)
     if broken and broken["exit"] == 0:
         problems.append(f"the tests did not notice the deliberate break (proof {broken['n']}): add the missing test, then break it again")
@@ -244,7 +281,7 @@ def gate_proof(root):
             problems.append("the tests are not tested yet: break the most important new condition and run them with --kind mutation")
         elif test_run and broken.get("command") != test_run.get("command"):
             problems.append(f"mutation run (proof {broken['n']}) used a different command than the test run (proof {test_run['n']}): run the same test command")
-        elif first_current_test and earlier_other_test and broken["n"] < first_current_test["n"]:
+        elif first_current_test and broken["n"] < first_current_test["n"]:
             problems.append(f"mutation run (proof {broken['n']}) is stale from earlier code: break a condition in the current code and run --kind mutation again")
     if brief.get("performance"):
         before, after = latest(runs, "perf-before"), latest(runs, "perf-after")
@@ -353,7 +390,7 @@ def audit_round_closed(root, tree):
 
 def gate_audit(root):
     brief = load(root, "brief.json")
-    problems = gate_done(root, brief)
+    problems = baseline_gaps(root, brief) + gate_done(root, brief)
     for item in brief.get("done_when", []):
         if not isinstance(item, dict) or not item.get("proof"):
             problems.append(f"no proof linked to: {item.get('text') if isinstance(item, dict) else item}")
@@ -380,7 +417,7 @@ def has_blank(prose):
 def gate_pr(root):
     brief, cfg = load(root, "brief.json"), settings(root)
     stages = chosen_stages(brief)
-    problems = gate_audit(root) if "audit" in stages else gate_done(root, brief)
+    problems = baseline_gaps(root, brief) + (gate_audit(root) if "audit" in stages else gate_done(root, brief))
     # When review ran without audit, catch post-review edits that bypassed another review round.
     if "review" in stages and "audit" not in stages:
         tree = snapshot_tree(root)

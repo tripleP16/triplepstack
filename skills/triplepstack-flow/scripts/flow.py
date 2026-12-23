@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keeps the skill's folder clean
 
-from gates import GATES, cmd_check, setup_failure, weakened_tests
+from gates import GATES, cmd_check, is_noop_cmd, latest, setup_failure, weakened_tests
 from git_ops import (
     DEFAULTS,
     MODES,
@@ -182,6 +182,100 @@ def cmd_install_hooks(args):
             print(json.dumps(row["config"], indent=2))
 
 
+def stage_file(stage):
+    return SKILL / "stages" / f"{STAGES.index(stage) + 1}-{stage}.md"
+
+
+def eval_gate_safe(root, gate):
+    if gate == "plan" and not (root / ".flow/plan.json").exists():
+        return [".flow/plan.json is missing"]
+    return list(dict.fromkeys(GATES[gate](root)))
+
+
+def cmd_status(args):
+    """Print current stage, completed gates, open findings, and next stage file for session resumption."""
+    root = repo_root()
+    if not (root / ".flow/brief.json").exists():
+        print("no active flow (.flow/brief.json is missing). Run 'flow start' to begin.")
+        return
+    with cached_tree():
+        brief = load(root, "brief.json")
+        cfg = settings(root)
+        stages = chosen_stages(brief)
+        runs = load(root, "proof.json", [])
+        findings_data = load(root, "findings.json", {"reviews": [], "findings": []})
+        findings = findings_data.get("findings", [])
+        reviews = findings_data.get("reviews", [])
+        tree = snapshot_tree(root)
+
+        gate_problems = {s: eval_gate_safe(root, s) for s in stages if s in GATES}
+        completed_gates = [s for s in stages if s in gate_problems and not gate_problems[s]]
+        pending_gates = [s for s in stages if s in gate_problems and gate_problems[s]]
+
+        diff_exists = bool(changed_files(root, brief))
+        has_review = any(r.get("mode") == "review" for r in reviews)
+        has_checklist = bool(brief.get("checklist"))
+        has_repro = any(r.get("kind") == "repro" for r in runs)
+        needed_checks = brief.get("checks", [])
+        fresh_checks = sum(
+            1 for kind in needed_checks
+            if (run := latest(runs, kind)) and not run["exit"] and run["tree"] == tree and not is_noop_cmd(run.get("command"))
+        )
+        has_check_run = any(r.get("kind") in needed_checks for r in runs)
+
+    current_stage = None
+    for stage in stages:
+        if stage in gate_problems:
+            if gate_problems[stage]:
+                current_stage = stage
+                break
+        elif stage == "explore":
+            done = ("refine" in completed_gates or "plan" in completed_gates or has_checklist or diff_exists
+                    or has_repro or (root / ".flow/plan.json").exists())
+            if not done:
+                current_stage = stage
+                break
+        elif stage == "implement":
+            done = diff_exists and ("proof" in completed_gates or has_check_run or has_review or "proof" not in stages)
+            if not done:
+                current_stage = stage
+                break
+        elif stage == "review":
+            if not has_review:
+                current_stage = stage
+                break
+
+    open_items = [f for f in findings if f.get("status") == "open"]
+    if open_items:
+        counts = ", ".join(f"{sum(f.get('severity') == sev for f in open_items)} {sev}"
+                           for sev in SEVERITIES if any(f.get("severity") == sev for f in open_items))
+        open_summary = f"{len(open_items)} ({counts})"
+    else:
+        open_summary = "0"
+
+    tickets = [t.get("key") for t in brief.get("tickets", []) if isinstance(t, dict) and t.get("key")]
+    meta = f"kind: {brief.get('kind', 'feature')} | size: {brief.get('size', 'full')} | base: {brief.get('base', '')}"
+    if tickets:
+        meta += f" | tickets: {', '.join(tickets)}"
+    print(f"goal: {brief.get('goal', '')}")
+    print(meta)
+    print(f"stages: {', '.join(stages)}")
+    print(f"completed gates: {', '.join(completed_gates) if completed_gates else 'none'}")
+    print(f"pending gates: {', '.join(pending_gates) if pending_gates else 'none'}")
+    print(f"proof: {fresh_checks}/{len(needed_checks)} required check(s) fresh on current tree")
+    print(f"open findings: {open_summary}")
+    if current_stage:
+        stop_note = " (stop for user after this stage)" if current_stage in cfg["stops"] else ""
+        print(f"current stage: {current_stage}")
+        print(f"next stage file: {stage_file(current_stage)}{stop_note}")
+        if current_stage in gate_problems and gate_problems[current_stage]:
+            for reason in gate_problems[current_stage][:3]:
+                print(f"  next to fix: {reason}")
+    else:
+        print("current stage: complete")
+        print("next stage file: none (all chosen stages ready)")
+
+
 def cmd_start(args):
     root = repo_root()
     cfg = settings(root)
@@ -210,6 +304,10 @@ def cmd_start(args):
         "stages": stages, "size": size, "kind": args.kind, "base": base, "goal": args.goal, "done_when": [], "out_of_scope": [],
         "checklist": [], "checks": args.check, "risk": args.risk, "threats": [], "performance": None, "test_changes": {},
         **({"tickets": tickets, "criteria": None, "dropped": {}} if tickets else {})})
+    save(root, "baseline.json", {
+        "stages": stages, "size": size, "kind": args.kind, "base": base,
+        "checks": list(args.check), "risk": list(args.risk), "tickets": [t["key"] for t in tickets],
+    })
     print("brief written to .flow/brief.json")
     if tickets:
         print("now do the Record part of stages/0-ticket.md: write .flow/ticket.md and fill 'criteria' in the brief")
@@ -284,6 +382,7 @@ def main():
     commands.add_parser("version", help="the version of this skill").set_defaults(run=lambda args: print(f"triplepstack {version()}"))
     commands.add_parser("settings", help="show the settings in use and where they come from").set_defaults(run=cmd_settings)
     commands.add_parser("doctor", help="check local runtime, git, settings, and optional CLIs").set_defaults(run=cmd_doctor)
+    commands.add_parser("status", help="show current stage, completed gates, open findings and next stage file").set_defaults(run=cmd_status)
     commands.add_parser("summary", help="show concise run telemetry for the active .flow session").set_defaults(run=cmd_summary)
     hooks = commands.add_parser("install-hooks", help="install or remove optional PreToolUse guard hooks for Claude Code / Antigravity")
     hooks.add_argument("--target", choices=("claude", "antigravity", "all"), default="all")

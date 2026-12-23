@@ -27,6 +27,7 @@ class ClaudeGuardHook(unittest.TestCase):
             for path in (
                 ".flow/proof.json",
                 "/tmp/repo/.flow/findings.json",
+                ".flow/baseline.json",
                 ".flow/./proof.json",
                 ".flow//findings.json",
                 "sub/../.flow/proof.json",

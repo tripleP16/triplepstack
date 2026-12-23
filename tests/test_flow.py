@@ -172,11 +172,86 @@ class Proof(Base):
             "env true",
             "command :",
             "sh -c true",
+            "sh -c 'true'",
             "python3 -c ''",
             "python3 -c 'pass'",
+            "pytest || true",
+            "pytest || :",
+            "pytest || exit 0",
+            "pytest; true",
+            'node -e ""',
         ):
             self.flow("run", "--kind", "test", "--", cmd)
             self.no("proof", "no-op command")
+
+    def test_mutation_before_first_passing_test_is_stale(self):
+        self.brief()
+        # Running mutation BEFORE tests ever pass on the final code must be rejected as stale.
+        self.broke()
+        (self.r / "cart.py").write_text("def total(items):\n    return sum(i['price'] for i in items) + 0\n")
+        self.runtests()
+        self.no("proof", "stale from earlier code")
+        self.broke()
+        self.ok("proof")
+
+    def test_baseline_prevents_downgrades(self):
+        r = self.flow("start", "--goal", "Fix IDOR", "--kind", "bug", "--mode", "full", "--check", "test", "--check", "lint", "--risk", "permissions")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.r / ".flow/baseline.json").is_file())
+        orig = self.get("brief.json")
+        for patch, msg in (
+            ({"size": "small"}, "downgraded 'size'"),
+            ({"kind": "feature"}, "changed 'kind' from 'bug'"),
+            ({"checks": ["test"]}, "removed required check(s) lint"),
+            ({"risk": []}, "removed risk(s) permissions"),
+            ({"stages": ["implement", "proof", "pr"]}, "removed stage(s)"),
+            ({"base": "work"}, "changed 'base'"),
+        ):
+            self.js("brief.json", {**orig, **patch})
+            self.no("proof", msg)
+        self.js("brief.json", {**orig, "checks": ["test", "lint", "types"], "risk": ["permissions", "login"]})
+        out = self.flow("check", "proof").stdout
+        self.assertNotIn("removed required check", out)
+        self.assertNotIn("removed risk", out)
+
+    def test_status_resumption(self):
+        r0 = self.flow("status")
+        self.assertEqual(r0.returncode, 0, r0.stderr)
+        self.assertIn("no active flow", r0.stdout)
+        self.flow("start", "--goal", "Add coupon", "--kind", "feature", "--mode", "full", "--check", "test")
+        r1 = self.flow("status")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn("goal: Add coupon", r1.stdout)
+        self.assertIn("completed gates: none", r1.stdout)
+        self.assertIn("current stage: explore", r1.stdout)
+        self.assertIn("1-explore.md", r1.stdout)
+        b = self.get("brief.json")
+        b["done_when"] = [{"text": "works", "proof": "1"}]
+        b["checklist"] = [{"topic": t, "status": "decided", "answer": "ok"} for t in TOPICS]
+        self.js("brief.json", b)
+        self.js("plan.json", {"tasks": [{"id": "T1", "files": ["cart.py"], "check": "unittest", "pr": 1}]})
+        r2 = self.flow("status")
+        self.assertIn("completed gates: refine, plan", r2.stdout)
+        self.assertIn("current stage: implement", r2.stdout)
+        self.assertIn("4-implement.md", r2.stdout)
+        (self.r / "cart.py").write_text("def total(items):\n    return sum(i['price'] for i in items) + 0\n")
+        self.runtests()
+        self.broke()
+        self.js(
+            "findings.json",
+            {
+                "reviews": [{"mode": "review", "tree": "old", "reviewer": "subagent"}],
+                "findings": [
+                    {"id": "F1", "severity": "blocker", "status": "open", "claim": "c"},
+                    {"id": "F2", "severity": "medium", "status": "open", "claim": "d"},
+                ],
+            },
+        )
+        r3 = self.flow("status")
+        self.assertIn("completed gates: refine, plan, proof", r3.stdout)
+        self.assertIn("open findings: 2 (1 blocker, 1 medium)", r3.stdout)
+        self.assertIn("current stage: fix", r3.stdout)
+        self.assertIn("7-fix.md", r3.stdout)
 
     def test_bad_quotes_and_missing_review_file_die_cleanly(self):
         self.brief()
@@ -212,12 +287,12 @@ class Proof(Base):
         self.no("proof", "lint failed")
 
     def test_bug_needs_real_repro(self):
-        self.broke()
         self.brief(kind="bug")
         cmd = ("run", "--kind", "repro", "--keep-going", "--", sys.executable, "-c", "from cart import total; assert total([{'price':2,'qty':3}])==6")
         self.assertEqual(self.flow(*cmd).returncode, 0)
         (self.r / "cart.py").write_text("def total(items):\n    return sum(i['price'] * i['qty'] for i in items)\n")
         Base.runtests(self)
+        self.broke()
         self.no("proof", "no repro")
         self.flow(*cmd)
         self.ok("proof")
@@ -230,7 +305,6 @@ class Proof(Base):
         self.no("proof", "no repro")
 
     def test_repro_must_end_passing(self):
-        self.broke()
         self.brief(kind="bug")
         s = self.r / "check.sh"
         cmd = ("run", "--kind", "repro", "--keep-going", "--", "sh", "check.sh")
@@ -241,6 +315,7 @@ class Proof(Base):
         self.flow(*cmd)
         s.write_text("exit 0\n")
         self.runtests()
+        self.broke()
         self.no("proof", "no repro")
         self.flow(*cmd)
         self.ok("proof")
@@ -547,6 +622,8 @@ class Review(Base):
         self.assertIn("Audit the finished change", text)
         self.assertIn("# How to audit", text)
         self.assertIn("# Recorded proof runs", text)
+        self.assertIn("<untrusted_goal>", text)
+        self.assertIn("<untrusted_diff>", text)
         self.assertIn("\n````diff\n", text)  # fence longer than the backticks inside the diff
         self.assertNotIn(".flow/", text.split("# The change", 1)[1])
 
@@ -744,10 +821,10 @@ class Fix(Base):
 
 class End(Review):
     def test_audit_and_pr(self):
-        self.broke()
         self.brief(done_when=[{"text": "x", "proof": ""}])
         (self.r / "new.py").write_text("1\n")
         Base.runtests(self)
+        self.broke()
         self.flow("review", "codex", env=self.fake("codex", ()))
         self.no("audit", "no proof linked")
         self.brief()

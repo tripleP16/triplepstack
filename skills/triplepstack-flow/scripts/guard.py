@@ -20,13 +20,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-PROTECTED = re.compile(r"(?:^|/)\.flow/(?:proof|findings)\.json$")
-_FLOW_STATE = r"['\"]?(?:[^\s'\"`()|&;]*/)?\.flow/(?:\./)*(?:proof|findings)\.json['\"]?"
+PROTECTED = re.compile(r"(?:^|/)\.flow/(?:proof|findings|baseline)\.json$")
+_FLOW_STATE = r"['\"]?(?:[^\s'\"`()|&;]*/)?\.flow/(?:\./)*(?:proof|findings|baseline)\.json['\"]?"
 PROTECTED_BASH = re.compile(
     rf"(?:>>?\s*|\btee\s+(?:-\S+\s+)*|\b(?:cp|mv|rm|ln|unlink|truncate|install|sponge|sed\s+-i|perl\s+-i)\b[^;\n]*?|\bdd\b[^;\n]*\bof=){_FLOW_STATE}(?=$|[\s'\"`;&|)])"
-    r"|open\s*\([^)]*\.flow/(?:\./)*(?:proof|findings)\.json[^)]*['\"](?:[wax]|r\+)"
-    r"|\.flow/(?:\./)*(?:proof|findings)\.json['\"][^;\n]*(?:write_text|write_bytes|unlink|json\.dump)"
-    r"|\b(?:writeFileSync|writeFile|appendFileSync|appendFile|unlinkSync|rmSync)\s*\([^)]*\.flow/(?:\./)*(?:proof|findings)\.json"
+    r"|open\s*\([^)]*\.flow/(?:\./)*(?:proof|findings|baseline)\.json[^)]*['\"](?:[wax]|r\+)"
+    r"|\.flow/(?:\./)*(?:proof|findings|baseline)\.json['\"][^;\n]*(?:write_text|write_bytes|unlink|json\.dump)"
+    r"|\b(?:writeFileSync|writeFile|appendFileSync|appendFile|unlinkSync|rmSync)\s*\([^)]*\.flow/(?:\./)*(?:proof|findings|baseline)\.json"
 )
 _CMD_PREFIX = r"(?:^|[;&|\n(])\s*(?:(?:[A-Za-z_]\w*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+|(?:env|command)\s+)*)"
 _GIT_OPTS = r"(?:(?:-C|-c|--git-dir|--work-tree)\s+(?:'[^']*'|\"[^\"]*\"|\S+)\s+|-\S+\s+)*"
@@ -95,14 +95,14 @@ def evaluate(event):
         if PROTECTED.search(path):
             return (
                 "deny",
-                f"Blocked direct edit to {path}. Use 'flow.py run' to record proof and 'flow.py mark' or 'flow.py review/record-review' to update findings.",
+                f"Blocked direct edit to {path}. Use 'flow.py' subcommands instead of editing script-owned state.",
             )
     if tool in SHELL_TOOLS:
         cmd = str(inp.get("command") or inp.get("CommandLine") or "")
         if PROTECTED_BASH.search(cmd):
             return (
                 "deny",
-                "Blocked shell write to .flow/proof.json or .flow/findings.json. Use flow.py subcommands instead.",
+                "Blocked shell write to .flow/proof.json, .flow/findings.json, or .flow/baseline.json. Use flow.py subcommands instead.",
             )
         if os.environ.get("TRIPLEPSTACK_ALLOW_REMOTE") != "1" and REMOTE_SIDE_EFFECT.search(cmd):
             return (
