@@ -35,6 +35,15 @@ npx skills update
 
 For optional cross-provider code reviews, install and sign in to `claude` or `codex`. For pull requests, install `gh` or `glab`. Run `flow doctor` to verify your local environment.
 
+For optional harness-level `PreToolUse` guardrails in Claude Code (`.claude/settings.local.json`) and Antigravity (`.agents/hooks.json`)—blocking direct writes to `.flow/proof.json` and `.flow/findings.json` and prompting before `git push`, `gh pr create`, `glab mr create`, and `export --go`—run:
+
+```sh
+python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks --dry-run
+python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks
+```
+
+Pass `--scope user` to install globally, `--target claude|antigravity` to target one harness, or `--uninstall` to remove cleanly.
+
 ## Use
 
 All three skills support automatic discovery when relevant, or explicit invocation:
@@ -94,7 +103,8 @@ Put overrides in `~/.triplepstack/settings.json` (global) or `.triplepstack/sett
 ## Versions
 
 ```sh
-python3 ~/.agents/skills/triplepstack-flow/scripts/flow.py version
+# Replace <skills-dir> with your install location (e.g. ~/.agents/skills or .agents/skills)
+python3 <skills-dir>/triplepstack-flow/scripts/flow.py version
 ```
 
 | Number | Changes when |
@@ -113,11 +123,12 @@ python3 tests/run.py
 python3 evals/run_eval.py --dry-run
 ```
 
-Run live provider smoke checks and baseline vs. `triplepstack-flow` A/B benchmarks (see [`evals/README.md`](evals/README.md)):
+Run live reviewer smoke checks, skill trigger/routing evals, and baseline vs. `triplepstack-flow` A/B benchmarks with token/cost telemetry (see [`evals/README.md`](evals/README.md)):
 
 ```sh
 python3 evals/run_eval.py --live-review claude
-python3 evals/run_eval.py --provider claude --task all --out evals/results.json
+python3 evals/run_eval.py --trigger-eval --provider claude --out evals/triggers-results.json
+python3 evals/run_eval.py --provider claude --task all --trials 3 --out evals/results.json
 ```
 
 ## Not tested live yet

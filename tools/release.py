@@ -65,6 +65,22 @@ def problems(tag=""):
             found.append(f"{page.relative_to(ROOT)} says {other}, expected {version}")
     if not LICENSE.exists():
         found.append("LICENSE file is missing")
+    for page in SKILL_PAGES:
+        head = re.match(r"^---\n(.*?)\n---", page.read_text(encoding="utf-8"), re.S)
+        fm = head.group(1) if head else ""
+        for req in ("license:", "compatibility:"):
+            if not re.search(rf"^{re.escape(req)}\s+\S", fm, re.M):
+                found.append(f"{page.relative_to(ROOT)} frontmatter is missing '{req[:-1]}'")
+    if not (FLOW_SKILL / "scripts/guard.py").is_file():
+        found.append("skills/triplepstack-flow/scripts/guard.py is missing")
+    triggers = ROOT / "evals/triggers.json"
+    if not triggers.is_file():
+        found.append("evals/triggers.json is missing")
+    else:
+        try:
+            json.loads(triggers.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            found.append(f"evals/triggers.json is not valid JSON: {error}")
     for rel in SYNCED_FILES:
         a = ROOT / "skills/triplepstack-greenfield" / rel
         b = ROOT / "skills/triplepstack-migration" / rel

@@ -80,6 +80,11 @@ class Release(Copy):
         # Drift between shared issues.py copies is caught.
         (self.repo / "skills/triplepstack-greenfield/scripts/issues.py").write_text("# drifted\n")
         self.assertIn("shared file 'scripts/issues.py' differs", self.release("check").stdout)
+        # Missing agentskills.io frontmatter fields and broken triggers.json are caught.
+        self.edit("skills/triplepstack-migration/SKILL.md", "license: MIT\n", "")
+        self.assertIn("missing 'license'", self.release("check").stdout)
+        (self.repo / "evals/triggers.json").write_text("{bad json\n")
+        self.assertIn("evals/triggers.json is not valid JSON", self.release("check").stdout)
 
     def test_new_version(self):
         old = self.version()

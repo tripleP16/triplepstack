@@ -14,6 +14,7 @@ from git_ops import (
     MAX_DIFF,
     SEVERITIES,
     SKILL,
+    cached_tree,
     die,
     filtered_diff_text,
     load,
@@ -51,7 +52,7 @@ SCHEMA = {
 
 # Repo-level agent instruction/config paths excluded from external reviewer snapshots so untrusted repos cannot steer them.
 SNAPSHOT_EXCLUDED = re.compile(
-    r"(?:^|/)(?:\.(?:claude|codex|agents|cursor)(?:/|$)|(?:AGENTS|CLAUDE|GEMINI)\.md$)",
+    r"(?:^|/)(?:\.(?:claude|codex|agents|cursor)(?:/|$)|\.github/copilot-instructions\.md$|(?:AGENTS|CLAUDE|GEMINI)\.md$|\.(?:cursor|windsurf|cline)rules$)",
     re.I,
 )
 
@@ -60,7 +61,7 @@ def reviewer_command(name, schema_file, out_file, copy, model, empty_mcp):
     chosen = ["--model", model] if model else []
     prompt = "Do the review described in the input. Reply with the JSON only."
     if name == "codex":
-        return ["codex", "exec", *chosen, "--sandbox", "read-only", "--ephemeral", "--cd", str(copy),
+        return ["codex", "exec", *chosen, "-c", "mcp_servers={}", "--sandbox", "read-only", "--ephemeral", "--cd", str(copy),
                 "--output-schema", str(schema_file), "--output-last-message", str(out_file), "-"]
     # --setting-sources user: the snapshot holds the code under review, and its .claude/settings*.json could define hooks
     # or an apiKeyHelper, which run as shell commands. Only the user's own settings may load.
@@ -291,7 +292,8 @@ def review_prompt(root, brief, mode, flavor_files=()):
 def cmd_prompt(args):
     """Write the reviewer prompt to a file for a fresh subagent, instead of the agent assembling diff and schema by hand."""
     root = repo_root()
-    prompt = review_prompt(root, load(root, "brief.json"), args.mode, args.flavor)
+    with cached_tree():
+        prompt = review_prompt(root, load(root, "brief.json"), args.mode, args.flavor)
     path = state_dir(root) / f"{args.mode}-prompt.md"
     path.write_text(prompt, encoding="utf-8")
     print(f"wrote .flow/{path.name} ({len(prompt) // 1000}k characters). Give a fresh read-only subagent only this file, "

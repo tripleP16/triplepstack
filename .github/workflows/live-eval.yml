@@ -16,6 +16,7 @@ on:
         default: live-review
         options:
           - live-review
+          - trigger-eval
           - ab
       task:
         description: "Task id or 'all' (only used in ab mode)"
@@ -53,6 +54,8 @@ jobs:
           set -euo pipefail
           if [ "${{ inputs.mode }}" = "live-review" ]; then
             python evals/run_eval.py --live-review "${{ inputs.provider }}" | tee eval-result.json
+          elif [ "${{ inputs.mode }}" = "trigger-eval" ]; then
+            python evals/run_eval.py --trigger-eval --provider "${{ inputs.provider }}" --out eval-result.json
           else
             python evals/run_eval.py --provider "${{ inputs.provider }}" --task "${{ inputs.task }}" --out eval-result.json
           fi

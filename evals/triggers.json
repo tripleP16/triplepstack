@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "skills": [
+    "triplepstack-flow",
+    "triplepstack-greenfield",
+    "triplepstack-migration"
+  ],
+  "cases": [
+    {
+      "id": "flow-ticket-pr",
+      "category": "positive",
+      "expected": "triplepstack-flow",
+      "prompt": "Implement ENG-412 and open a draft PR once tests pass."
+    },
+    {
+      "id": "flow-small-feature",
+      "category": "positive",
+      "expected": "triplepstack-flow",
+      "prompt": "Add a coupon discount field to checkout and ship a PR with proof."
+    },
+    {
+      "id": "flow-debug-repro",
+      "category": "positive",
+      "expected": "triplepstack-flow",
+      "prompt": "Why does test_timezone_expiry fail on DST boundaries? Reproduce it first and fix it."
+    },
+    {
+      "id": "flow-plan-only",
+      "category": "positive",
+      "expected": "triplepstack-flow",
+      "prompt": "Explore the billing module and give me an implementation plan for PROJ-88 without writing code yet."
+    },
+    {
+      "id": "flow-branch-review",
+      "category": "positive",
+      "expected": "triplepstack-flow",
+      "prompt": "Review my current feature branch against main and report any security or logic bugs."
+    },
+    {
+      "id": "flow-github-issue",
+      "category": "positive",
+      "expected": "triplepstack-flow",
+      "prompt": "Work on https://github.com/acme/shop/issues/94 from exploration through reviewed PR."
+    },
+    {
+      "id": "greenfield-mvp-idea",
+      "category": "positive",
+      "expected": "triplepstack-greenfield",
+      "prompt": "I have an idea for a bakery pre-order app. Interview me and help scope the MVP user stories."
+    },
+    {
+      "id": "greenfield-notes-to-stories",
+      "category": "positive",
+      "expected": "triplepstack-greenfield",
+      "prompt": "Turn these rough product notes into confirmed user flows and testable Linear issues for v1."
+    },
+    {
+      "id": "greenfield-discovery",
+      "category": "positive",
+      "expected": "triplepstack-greenfield",
+      "prompt": "We are starting a greenfield internal tool for lab inventory. Help us define the first version flows and backlog."
+    },
+    {
+      "id": "greenfield-export-stories",
+      "category": "positive",
+      "expected": "triplepstack-greenfield",
+      "prompt": "Draft the first user stories for a new pet-sitting marketplace and export them to Jira."
+    },
+    {
+      "id": "greenfield-quick-scope",
+      "category": "positive",
+      "expected": "triplepstack-greenfield",
+      "prompt": "Quick product discovery for a new CLI invoicing tool: just the main user flow and acceptance criteria."
+    },
+    {
+      "id": "migration-legacy-rewrite",
+      "category": "positive",
+      "expected": "triplepstack-migration",
+      "prompt": "We need to rewrite our 10-year-old PHP checkout monolith into Django. Map every hidden business rule first."
+    },
+    {
+      "id": "migration-legacy-audit",
+      "category": "positive",
+      "expected": "triplepstack-migration",
+      "prompt": "Audit what this legacy codebase really does, quote the caveats and bugs in code, and write parity specs."
+    },
+    {
+      "id": "migration-replatform",
+      "category": "positive",
+      "expected": "triplepstack-migration",
+      "prompt": "Replatform ../old-portal to Nuxt 4 flow by flow and export migration specs to GitHub Issues."
+    },
+    {
+      "id": "migration-bugs-caveats",
+      "category": "positive",
+      "expected": "triplepstack-migration",
+      "prompt": "Reverse-engineer the old payroll repo and report only the undocumented caveats, bugs, and security issues."
+    },
+    {
+      "id": "migration-parity-specs",
+      "category": "positive",
+      "expected": "triplepstack-migration",
+      "prompt": "Document all entry points and parity-testable migration specs for our legacy Rails billing service."
+    },
+    {
+      "id": "boundary-audit-pr-not-migration",
+      "category": "boundary",
+      "expected": "triplepstack-flow",
+      "prompt": "Audit my finished PR changes on this branch against the ticket criteria before I push."
+    },
+    {
+      "id": "boundary-audit-legacy-not-flow",
+      "category": "boundary",
+      "expected": "triplepstack-migration",
+      "prompt": "Audit this old Java codebase before we replace it so we do not lose edge-case rules."
+    },
+    {
+      "id": "boundary-existing-feature-not-greenfield",
+      "category": "boundary",
+      "expected": "triplepstack-flow",
+      "prompt": "Add a CSV export button to the existing orders dashboard and open a draft PR."
+    },
+    {
+      "id": "negative-concept-question",
+      "category": "negative",
+      "expected": null,
+      "prompt": "How does Python 3.15 lazy import work under PEP 810?"
+    },
+    {
+      "id": "negative-git-flag",
+      "category": "negative",
+      "expected": null,
+      "prompt": "What git command shows which commit deleted a file?"
+    },
+    {
+      "id": "negative-architecture-comparison",
+      "category": "negative",
+      "expected": null,
+      "prompt": "Compare PostgreSQL LISTEN/NOTIFY versus Redis Streams for job fan-out."
+    },
+    {
+      "id": "negative-explain-traceback",
+      "category": "negative",
+      "expected": null,
+      "prompt": "What does 'RuntimeError: dictionary changed size during iteration' mean in Python?"
+    },
+    {
+      "id": "negative-general-writing",
+      "category": "negative",
+      "expected": null,
+      "prompt": "Write a two-sentence release announcement for our team Slack channel."
+    }
+  ]
+}

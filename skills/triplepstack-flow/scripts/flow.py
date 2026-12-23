@@ -29,6 +29,7 @@ from git_ops import (
     TEST_FILE,
     TOOLS,
     VERSION_RE,
+    cached_tree,
     changed_files,
     chosen_stages,
     detect_base,
@@ -46,6 +47,7 @@ from git_ops import (
     state_dir,
     version,
 )
+from guard import install_hooks
 from review import cmd_mark, cmd_prompt, cmd_record_review, cmd_review
 from tickets import cmd_ticket, read_ticket
 
@@ -89,7 +91,8 @@ def cmd_stack(args):
 
 def cmd_spots(args):
     root = repo_root()
-    left, kept = spots(root, load(root, "brief.json"))
+    with cached_tree():
+        left, kept = spots(root, load(root, "brief.json"))
     for hit in left:
         print(f"{hit['file']}:{hit['line']} {hit['id']}: {hit['say']}")
     for hit in kept:
@@ -130,11 +133,12 @@ def cmd_doctor(args):
 def cmd_summary(args):
     """Print concise run telemetry for the active .flow session."""
     root = repo_root()
-    brief = load(root, "brief.json")
-    runs = load(root, "proof.json", [])
-    fdata = load(root, "findings.json", {"reviews": [], "findings": []})
-    tree = snapshot_tree(root)
-    stages = chosen_stages(brief)
+    with cached_tree():
+        brief = load(root, "brief.json")
+        runs = load(root, "proof.json", [])
+        fdata = load(root, "findings.json", {"reviews": [], "findings": []})
+        tree = snapshot_tree(root)
+        stages = chosen_stages(brief)
     print(f"goal: {brief.get('goal') or '(none)'}")
     print(f"kind: {brief.get('kind', 'feature')} ({brief.get('size', 'full')}), stages: {', '.join(stages)}")
     if runs:
@@ -161,6 +165,21 @@ def cmd_summary(args):
         print(f"findings: {len(findings)} ({counts})")
     else:
         print("findings: 0")
+
+
+def cmd_install_hooks(args):
+    """Install or remove optional PreToolUse guard hooks for Claude Code and Antigravity."""
+    root = repo_root() if args.scope == "project" else None
+    targets = ("claude", "antigravity") if args.target == "all" else (args.target,)
+    try:
+        results = install_hooks(targets, scope=args.scope, root=root, dry_run=args.dry_run, uninstall=args.uninstall)
+    except ValueError as error:
+        die(str(error))
+    action = "would remove" if args.uninstall and args.dry_run else "removed" if args.uninstall else "would write" if args.dry_run else "installed"
+    for row in results:
+        print(f"{action} {row['target']} guard hook -> {row['path']}")
+        if args.dry_run:
+            print(json.dumps(row["config"], indent=2))
 
 
 def cmd_start(args):
@@ -266,6 +285,12 @@ def main():
     commands.add_parser("settings", help="show the settings in use and where they come from").set_defaults(run=cmd_settings)
     commands.add_parser("doctor", help="check local runtime, git, settings, and optional CLIs").set_defaults(run=cmd_doctor)
     commands.add_parser("summary", help="show concise run telemetry for the active .flow session").set_defaults(run=cmd_summary)
+    hooks = commands.add_parser("install-hooks", help="install or remove optional PreToolUse guard hooks for Claude Code / Antigravity")
+    hooks.add_argument("--target", choices=("claude", "antigravity", "all"), default="all")
+    hooks.add_argument("--scope", choices=("project", "user"), default="project")
+    hooks.add_argument("--dry-run", action="store_true", help="preview merged hook config without writing files")
+    hooks.add_argument("--uninstall", action="store_true", help="remove triplepstack guard hook entries")
+    hooks.set_defaults(run=cmd_install_hooks)
     ticket = commands.add_parser("ticket", help="recognise a Jira, Linear or GitHub ticket and say how to read it")
     ticket.add_argument("ticket", nargs="+", help="a key such as ABC-123 or '#12', or a link")
     ticket.set_defaults(run=cmd_ticket)
