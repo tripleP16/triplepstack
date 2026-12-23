@@ -1,0 +1,59 @@
+[
+ {
+  "id": "shared-state",
+  "files": "composables/*.ts composables/*.js utils/*.ts utils/*.js stores/*.ts stores/*.js",
+  "not_in": "server/*",
+  "bad": "^(?:export\\s+)?(?:const|let)\\s+\\w+(?:\\s*:\\s*[^=\\n]+)?\\s*=\\s*(?:ref|reactive|shallowRef|shallowReactive)\\b\\s*[(<]",
+  "unless_project": {
+   "files": "nuxt.config.*",
+   "has": "defineNuxtConfig\\(\\{[ \\t]*\\n([ \\t]+)(?:.*\\n)*?\\1ssr[ \\t]*:[ \\t]*false"
+  },
+  "say": "The server shares this between visitors, so one sees the data of another. Use useState() or a Pinia store."
+ },
+ {
+  "id": "raw-fetch",
+  "files": "*.vue",
+  "bad": "^(?:(?:const|let)\\s+[^=\\n]+=\\s*)?await\\s+(?:\\$fetch|fetch|axios(?:\\.\\w+)?)\\s*[(<]",
+  "unless_project": {
+   "files": "nuxt.config.*",
+   "has": "defineNuxtConfig\\(\\{[ \\t]*\\n([ \\t]+)(?:.*\\n)*?\\1ssr[ \\t]*:[ \\t]*false"
+  },
+  "say": "Runs on the server and again in the browser. Use useFetch or useAsyncData for the first load."
+ },
+ {
+  "id": "browser-only",
+  "files": "*.vue",
+  "bad": "^(?:const|let)\\s+[^=\\n]+=\\s*(?:window|document|localStorage|sessionStorage|navigator)\\b",
+  "unless_project": {
+   "files": "nuxt.config.*",
+   "has": "defineNuxtConfig\\(\\{[ \\t]*\\n([ \\t]+)(?:.*\\n)*?\\1ssr[ \\t]*:[ \\t]*false"
+  },
+  "say": "Does not exist on the server. Use onMounted, <ClientOnly> or useCookie."
+ },
+ {
+  "id": "process-side",
+  "files": "*.vue *.ts *.js",
+  "bad": "\\bprocess\\.(?:client|server|browser)\\b",
+  "say": "Use import.meta.client or import.meta.server."
+ },
+ {
+  "id": "public-secret",
+  "files": "nuxt.config.* app.config.*",
+  "bad": "public\\s*:\\s*\\{[^}]*\\b\\w*(?i:secret|password|private_?key|service_?role)\\w*\\s*:",
+  "say": "Everything under public reaches the browser. Move it to the top level of runtimeConfig."
+ },
+ {
+  "id": "unchecked-input",
+  "files": "server/*.ts server/*.js",
+  "bad": "\\bawait\\s+readBody(?:<[^>]*>)?\\(",
+  "unless_file": "\\.(?:safeParse|parse|parseAsync|safeParseAsync|validate)\\(|\\bv\\.(?:parse|safeParse)\\(",
+  "say": "Anyone can send anything here. Use readValidatedBody() with a schema."
+ },
+ {
+  "id": "lost-redirect",
+  "files": "middleware/*.ts middleware/*.js",
+  "not_in": "server/*",
+  "bad": "^\\s*(?:await\\s+)?(?:navigateTo|abortNavigation)\\(",
+  "say": "Without return, the page goes on loading."
+ }
+]

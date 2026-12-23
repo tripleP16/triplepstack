@@ -1,0 +1,72 @@
+[
+ {
+  "id": "bare-except",
+  "files": "*.py",
+  "bad": "^\\s*except\\s*:",
+  "say": "Also catches Ctrl+C and typing mistakes. Name the error you can handle."
+ },
+ {
+  "id": "ignored-error",
+  "files": "*.py",
+  "not_in": "test_*.py tests/*",
+  "bad": "^\\s*except\\s+(?:Base)?Exception(?:\\s+as\\s+\\w+)?\\s*:\\s*\\n\\s*(?:pass|\\.\\.\\.)\\s*$",
+  "say": "Every error disappears here. Handle the one you expect."
+ },
+ {
+  "id": "shared-default",
+  "files": "*.py",
+  "bad": "def\\s+\\w+\\([^)]*=\\s*(?:\\[[^\\]]*\\]|\\{[^}]*\\}|(?:list|dict|set)\\(\\))\\s*[,)]",
+  "say": "The default is shared between calls. Use None and create it inside."
+ },
+ {
+  "id": "naive-utc",
+  "files": "*.py",
+  "bad": "\\.utcnow\\(\\)|\\.utcfromtimestamp\\(",
+  "say": "Gives a time without a zone. Use datetime.now(timezone.utc)."
+ },
+ {
+  "id": "no-timeout",
+  "files": "*.py",
+  "bad": "\\brequests\\.(?:get|post|put|patch|delete|head|request)\\(",
+  "unless": "timeout\\s*=",
+  "say": "Waits forever if the other side does not answer. Add timeout=."
+ },
+ {
+  "id": "shell",
+  "files": "*.py",
+  "bad": "\\bshell\\s*=\\s*True\\b|\\bos\\.system\\(",
+  "say": "Lets text turn into commands. Pass a list, without a shell."
+ },
+ {
+  "id": "sql-string",
+  "files": "*.py",
+  "bad": "\\.(?:execute|executemany|raw|extra)\\(\\s*(?:f[\\\"']|[\\\"'][^\\\"'\\n]*[\\\"']\\s*(?:%|\\+|\\.format\\())",
+  "say": "Lets text turn into SQL. Pass the values as parameters."
+ },
+ {
+  "id": "unsafe-load",
+  "files": "*.py",
+  "bad": "\\byaml\\.load\\((?![^)\\n]*SafeLoader)|\\bpickle\\.loads?\\(",
+  "say": "Can run code hidden in the data. Use yaml.safe_load or JSON."
+ },
+ {
+  "id": "lost-task",
+  "files": "*.py",
+  "bad": "^[ \\t]*asyncio\\.(?:create_task|ensure_future)\\([^\\n]*\\)[ \\t]*$",
+  "say": "Can be thrown away halfway, and its error is lost. Keep it, or use a TaskGroup."
+ },
+ {
+  "id": "blocking-async",
+  "files": "*.py",
+  "bad": "\\b(?:time\\.sleep|requests\\.(?:get|post|put|patch|delete))\\(",
+  "inside": "\\basync\\s+def\\b",
+  "say": "Stops everything else that is running. Use asyncio.sleep, an async client or asyncio.to_thread."
+ },
+ {
+  "id": "event-loop",
+  "files": "*.py",
+  "bad": "\\basyncio\\.get_event_loop\\(\\)",
+  "say": "Fails without a running loop since Python 3.14. Use asyncio.run() or get_running_loop().",
+  "from": "3.14"
+ }
+]

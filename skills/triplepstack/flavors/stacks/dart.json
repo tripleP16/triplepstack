@@ -1,0 +1,27 @@
+[
+ {
+  "id": "empty-catch",
+  "files": "*.dart",
+  "bad": "\\bcatch\\s*\\([^)]*\\)\\s*\\{\\s*\\}",
+  "say": "The error disappears. Handle it, or let it through."
+ },
+ {
+  "id": "async-foreach",
+  "files": "*.dart",
+  "bad": "\\.forEach\\(\\s*\\([^)]*\\)\\s*async\\b",
+  "say": "Nobody waits for it. Use for with await, or Future.wait."
+ },
+ {
+  "id": "void-async",
+  "files": "*.dart",
+  "not_in": "*_test.dart",
+  "bad": "^\\s*(?:static\\s+)?void\\s+(?!main\\b|_|on[A-Z])\\w+\\([^)]*\\)\\s*async\\b",
+  "say": "Nobody can wait for it or catch its errors. Return Future<void>."
+ },
+ {
+  "id": "ignored-lint",
+  "files": "*.dart",
+  "bad": "//\\s*ignore(?:_for_file)?:",
+  "say": "Hides a warning. Fix the cause, or write the reason beside it."
+ }
+]

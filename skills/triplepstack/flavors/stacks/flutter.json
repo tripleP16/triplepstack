@@ -1,0 +1,68 @@
+[
+ {
+  "id": "future-in-build",
+  "files": "*.dart",
+  "bad": "\\b(?:Future|Stream)Builder(?:<[^(]*>)?\\(\\s*(?:key:[^,]*,\\s*)?(?:future|stream):\\s*(?!Future\\.value|Stream\\.value)[\\w.]+\\(",
+  "say": "Starts again on every rebuild. Create it in initState or the view model."
+ },
+ {
+  "id": "shrink-wrap",
+  "files": "*.dart",
+  "bad": "\\bshrinkWrap:\\s*true\\b",
+  "say": "Lays out every row at once. Use slivers. Fine for a short, fixed list."
+ },
+ {
+  "id": "whole-list",
+  "files": "*.dart",
+  "bad": "\\b(?:ListView|GridView\\.count)\\(\\s*(?:[\\w]+:\\s*[^\\[\\]()]*,\\s*)*children:\\s*[\\w.]+\\.map\\(",
+  "say": "Builds every row, also the ones nobody sees. Use the .builder constructor."
+ },
+ {
+  "id": "media-size",
+  "files": "*.dart",
+  "bad": "\\bMediaQuery\\.of\\(context\\)\\.(?:size|padding|viewInsets|textScaler)\\b",
+  "say": "Rebuilds on every change, such as the keyboard opening. Use MediaQuery.sizeOf(context) and the like."
+ },
+ {
+  "id": "old-back",
+  "files": "*.dart",
+  "bad": "\\bWillPopScope\\(",
+  "say": "Replaced by PopScope.",
+  "from": "3.16"
+ },
+ {
+  "id": "old-state",
+  "files": "*.dart",
+  "bad": "\\bMaterialState(?:Property|sController|Color)?\\b",
+  "say": "Renamed to WidgetState and WidgetStateProperty.",
+  "from": "3.22"
+ },
+ {
+  "id": "old-opacity",
+  "files": "*.dart",
+  "bad": "\\.withOpacity\\(",
+  "say": "Loses precision and is deprecated. Use withValues(alpha: ...).",
+  "from": "3.27"
+ },
+ {
+  "id": "old-reorder",
+  "files": "*.dart",
+  "bad": "\\bonReorder:",
+  "say": "Replaced by onReorderItem, which already corrects the index.",
+  "from": "3.44"
+ },
+ {
+  "id": "old-material",
+  "files": "*.dart",
+  "bad": "import\\s+'package:flutter/(?:material|cupertino)\\.dart'",
+  "say": "Deprecated. New files use package:material_ui/material_ui.dart. If the app has not moved yet, keep it and say so.",
+  "from": "3.50"
+ },
+ {
+  "id": "early-material",
+  "files": "*.dart",
+  "bad": "import\\s+'package:(?:material_ui|cupertino_ui)/",
+  "say": "Needs Flutter 3.47. This project still imports it from package:flutter.",
+  "before": "3.47"
+ }
+]

@@ -1,0 +1,444 @@
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent / "skills/triplepstack"
+FLOW = str(SKILL / "scripts/flow.py")
+TOPICS = ("goal", "done-when", "out-of-scope", "edge-cases", "data-contracts", "reuse", "tests")
+
+
+def sh(cmd, cwd, env=None):
+    return subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True, env=env)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.r = Path(self.t.name) / "my repo"
+        self.r.mkdir()
+        sh("git init -q -b main && git config user.email a@b.c && git config user.name t", self.r)
+        (self.r / "cart.py").write_text("def total(items):\n    return sum(i['price'] for i in items)\n")
+        (self.r / "tests").mkdir()
+        (self.r / "tests/test_cart.py").write_text(
+            "import sys, unittest\nsys.path.insert(0, '.')\nfrom cart import total\nclass T(unittest.TestCase):\n    def test_one(self):\n        self.assertEqual(total([{'price': 2, 'qty': 1}]), 2)\n    def test_empty(self):\n        self.assertEqual(total([]), 0)\n"
+        )
+        (self.r / ".gitignore").write_text("__pycache__/\n.env\n")
+        sh("git add -A && git commit -qm base && git checkout -qb work", self.r)
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def flow(self, *a, env=None):
+        return subprocess.run([sys.executable, FLOW, *a], cwd=self.r, capture_output=True, text=True, env=env)
+
+    def js(self, name, data):
+        (self.r / ".flow").mkdir(exist_ok=True)
+        (self.r / ".flow" / name).write_text(json.dumps(data))
+
+    def get(self, name):
+        return json.loads((self.r / ".flow" / name).read_text())
+
+    def brief(self, **k):
+        b = dict(
+            size="full",
+            kind="feature",
+            base="main",
+            goal="g",
+            done_when=[{"text": "x", "proof": "1"}],
+            out_of_scope=[],
+            checks=["test"],
+            risk=[],
+            threats=[],
+            performance=None,
+            test_changes={},
+            checklist=[{"topic": t, "status": "decided", "answer": "a"} for t in TOPICS],
+        )
+        b.update(k)
+        self.js("brief.json", b)
+
+    def broke(self, result="false"):
+        p = self.r / "broken.tmp"
+        p.write_text("x")
+        self.flow("run", "--kind", "mutation", "--keep-going", "--", result)
+        p.unlink()
+
+    def ok(self, gate):
+        r = self.flow("check", gate)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def no(self, gate, text):
+        r = self.flow("check", gate)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(text, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        return r.stdout
+
+    def runtests(self, *extra):
+        return self.flow("run", "--kind", "test", *extra, "--", sys.executable, "-m", "unittest", "discover", "-s", "tests")
+
+
+class Detect(Base):
+    def test_hosts(self):
+        self.assertIn("unknown, ask", self.flow("detect").stdout)
+        sh("git remote add origin git@github.com:a/b.git", self.r)
+        self.assertIn("hosts/github.md", self.flow("detect").stdout)
+        sh("git remote set-url origin https://gitlab.acme.io/a/b.git", self.r)
+        self.assertIn("hosts/gitlab.md", self.flow("detect").stdout)
+        sh("git remote set-url origin https://code.acme.io/a/b.git", self.r)
+        (self.r / ".gitlab-ci.yml").write_text("")
+        self.assertIn("hosts/gitlab.md", self.flow("detect").stdout)
+
+    def test_stack_flavor(self):
+        f = SKILL / "flavors/stacks/zz-test.md"
+        f.write_text(
+            '---\nmatch:\n  - "**/package.json contains \\"nuxt\\""\n  - go.mod\n---\n# x\n'.replace(
+                '"**/package.json contains \\"nuxt\\""', '**/package.json contains "nuxt"'
+            )
+        )
+        try:
+            self.assertIn("none known", self.flow("detect").stdout)
+            (self.r / "web").mkdir()
+            (self.r / "web/package.json").write_text('{"dependencies":{"nuxt":"4"}}')
+            self.assertIn("zz-test", self.flow("detect").stdout)
+        finally:
+            f.unlink()
+
+
+class Proof(Base):
+    def test_run_and_stale(self):
+        self.brief()
+        self.no("proof", "no recorded test run")
+        (self.r / "cart.py").write_text("def total(items):\n    return sum(i['price'] * i['qty'] for i in items)\n")
+        self.assertEqual(Base.runtests(self).returncode, 0)
+        self.broke()
+        self.ok("proof")
+        with (self.r / "cart.py").open("a") as f:
+            f.write("X = 1\n")
+        self.no("proof", "older code")
+        self.assertEqual(sh("git status --porcelain", self.r).stdout.strip(), "M cart.py", "only the user's change shows, .flow stays hidden")
+        self.assertEqual(sh("git diff --cached --name-only", self.r).stdout, "")
+
+    def test_mutation_gate(self):
+        self.brief()
+        self.runtests()
+        self.no("proof", "not tested yet")
+        self.broke("true")
+        self.no("proof", "did not notice")
+        self.broke("nope")
+        self.no("proof", "not tested yet")
+        self.broke()
+        self.ok("proof")
+        self.brief(size="small")
+        self.ok("proof")
+        self.broke("true")
+        self.no("proof", "did not notice")
+
+    def test_same_second_edit_is_seen(self):
+        self.brief()
+        p = self.r / "cart.py"
+        good = p.read_text() + "K = 1\n"
+        p.write_text(good)
+        self.runtests()
+        p.write_text(good.replace("i['price'] for", "i['priXe'] for"))
+        self.flow("run", "--kind", "mutation", "--keep-going", "--", sys.executable, "-m", "unittest", "discover", "-s", "tests")
+        p.write_text(good)
+        self.ok("proof")
+
+    def test_failure_recorded(self):
+        self.brief()
+        (self.r / "cart.py").write_text("def total(items):\n    return 9\n")
+        self.assertNotEqual(Base.runtests(self).returncode, 0)
+        self.no("proof", "test failed")
+
+    def test_missing_command_is_failure(self):
+        self.brief(checks=["lint"])
+        self.flow("run", "--kind", "lint", "--", "no-such-linter")
+        self.no("proof", "lint failed")
+
+    def test_bug_needs_real_repro(self):
+        self.broke()
+        self.brief(kind="bug")
+        cmd = ("run", "--kind", "repro", "--keep-going", "--", sys.executable, "-c", "from cart import total; assert total([{'price':2,'qty':3}])==6")
+        self.assertEqual(self.flow(*cmd).returncode, 0)
+        (self.r / "cart.py").write_text("def total(items):\n    return sum(i['price'] * i['qty'] for i in items)\n")
+        Base.runtests(self)
+        self.no("proof", "no repro")
+        self.flow(*cmd)
+        self.ok("proof")
+
+    def test_repro_missing_command_does_not_count(self):
+        self.brief(kind="bug")
+        Base.runtests(self)
+        self.flow("run", "--kind", "repro", "--keep-going", "--", "nope")
+        self.flow("run", "--kind", "repro", "--", "true")
+        self.no("proof", "no repro")
+
+    def test_repro_must_end_passing(self):
+        self.broke()
+        self.brief(kind="bug")
+        s = self.r / "check.sh"
+        cmd = ("run", "--kind", "repro", "--keep-going", "--", "sh", "check.sh")
+        s.write_text("exit 0\n")
+        self.runtests()
+        self.flow(*cmd)
+        s.write_text("exit 1\n")
+        self.flow(*cmd)
+        s.write_text("exit 0\n")
+        self.runtests()
+        self.no("proof", "no repro")
+        self.flow(*cmd)
+        self.ok("proof")
+
+    def test_failing_twice_is_not_a_fix(self):
+        self.brief(kind="bug")
+        self.runtests()
+        cmd = ("run", "--kind", "repro", "--keep-going", "--", "false")
+        self.flow(*cmd)
+        self.flow(*cmd)
+        self.no("proof", "no repro")
+
+    def test_repro_that_never_ran_is_not_a_failure(self):
+        self.brief(kind="bug")
+        cmd = ("run", "--kind", "repro", "--keep-going", "--", "./check.sh")
+        self.flow(*cmd)
+        s = self.r / "check.sh"
+        s.write_text("#!/bin/sh\nexit 0\n")
+        s.chmod(0o755)
+        self.runtests()
+        self.flow(*cmd)
+        self.no("proof", "no repro")
+
+    def test_weakened_tests(self):
+        self.brief()
+        p = self.r / "tests/test_cart.py"
+        orig = p.read_text()
+        p.write_text(orig.replace("        self.assertEqual(total([]), 0)\n", "        pass\n"))
+        Base.runtests(self)
+        self.no("proof", "fewer assertions")
+        p.write_text(orig.replace("    def test_empty", "    @unittest.skip('x')\n    def test_empty"))
+        Base.runtests(self)
+        self.no("proof", "skipped or isolated")
+        p.unlink()
+        self.no("proof", "test file deleted")
+        self.brief(test_changes={"tests/test_cart.py": "moved"})
+        self.assertNotIn("deleted", self.flow("check", "proof").stdout)
+
+    def test_small_limits(self):
+        self.brief(size="small")
+        (self.r / "big.py").write_text("x = 1\n" * 51)
+        Base.runtests(self)
+        self.no("proof", "not a small change")
+        (self.r / "big.py").write_text("x = 1\n" * 10)
+        (self.r / "tests/test_big.py").write_text("# t\n" * 80)
+        (self.r / "pnpm-lock.yaml").write_text("a\n" * 900)
+        Base.runtests(self)
+        self.ok("proof")
+        self.brief(size="small", risk=["login"])
+        self.no("proof", "never small")
+
+    def test_performance(self):
+        self.broke()
+        self.brief(performance={"metric": "ms", "target": 1})
+        Base.runtests(self)
+        self.no("proof", "missing")
+        self.flow("run", "--kind", "perf-before", "--value", "10", "--", "true")
+        (self.r / "a.py").write_text("1\n")
+        self.flow("run", "--kind", "perf-after", "--", "true")
+        Base.runtests(self)
+        self.no("proof", "--value")
+        self.flow("run", "--kind", "perf-after", "--value", "5", "--", "true")
+        self.ok("proof")
+
+    def test_changing_command_is_flagged(self):
+        self.brief()
+        self.assertIn("changed files", self.flow("run", "--kind", "lint", "--", "touch new.py").stdout)
+
+    def test_timeout(self):
+        r = self.flow("run", "--kind", "test", "--timeout", "1", "--", "sleep 5")
+        self.assertEqual(r.returncode, 124)
+        self.assertNotIn("Traceback", r.stderr)
+
+
+class Plan(Base):
+    T = dict(files=["a"], check="c", pr=1)
+
+    def test_refine(self):
+        self.no("refine", "brief.json is missing")
+        self.brief()
+        self.assertIn("7 of 7", self.ok("refine"))
+        c = [{"topic": t, "status": "decided"} for t in TOPICS]
+        c[3]["status"] = "open"
+        self.brief(checklist=c)
+        self.assertIn("6 of 7", self.no("refine", "'edge-cases' is still open"))
+        c[3]["status"] = "known"
+        self.brief(checklist=c)
+        self.no("refine", "without a source")
+        self.brief(checklist=c[:6])
+        self.no("refine", "no 'tests'")
+
+    def test_plan(self):
+        self.brief()
+        mk = lambda i, **k: {**self.T, "id": i, **k}
+        self.js("plan.json", {"tasks": [mk("A", parallel="p"), mk("B", parallel="p")]})
+        self.no("plan", "both touch a")
+        self.js("plan.json", {"tasks": [mk("A", parallel="p", contracts=["API"]), mk("B", files=["b"], parallel="p", contracts=["API"])]})
+        self.no("plan", "both touch API")
+        self.js("plan.json", {"tasks": [mk(str(i), files=[str(i)], parallel="p") for i in range(4)]})
+        self.no("plan", "limit is 3")
+        self.js("plan.json", {"tasks": [mk("A", parallel="p"), mk("B", files=["b"], parallel="p", depends_on=["A"])]})
+        self.no("plan", "own parallel group")
+        self.js("plan.json", {"tasks": [mk("A", parallel="p"), mk("B", files=["b"], parallel="p"), mk("C", depends_on=["A"])]})
+        self.ok("plan")
+
+    def test_threats(self):
+        self.js("plan.json", {"tasks": [{**self.T, "id": "A"}]})
+        self.brief(risk=["login"])
+        self.no("plan", "no threats")
+        self.brief(risk=["login"], threats=[{"threat": "x", "task": "Z", "check": "t"}])
+        self.no("plan", "needs a task")
+        self.brief(risk=["login"], threats=[{"threat": "x", "task": "A", "check": "t"}])
+        self.ok("plan")
+
+
+FAKE = """#!{py}
+import json, os, sys, pathlib
+text = sys.stdin.read()
+pathlib.Path({seen!r}).write_text(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), stdin=text, env=os.path.exists(".env"), new=os.path.exists("new.py"))))
+pathlib.Path("cart.py").write_text("HACKED")
+f = {{"findings": [{{"severity": s, "file": "cart.py", "line": 1, "claim": "c", "evidence": "e", "fix": "f"}} for s in {sev!r}]}}
+name = {name!r}
+if name == "codex": pathlib.Path(sys.argv[sys.argv.index("--output-last-message")+1]).write_text(json.dumps(f))
+elif name == "gemini": print(json.dumps({{"response": "Here you go:\\n```json\\n" + json.dumps(f) + "\\n```"}}))
+elif name == "claude": print(json.dumps({{"type":"result","result":"","structured_output": f}}))
+"""
+
+
+class Review(Base):
+    def fake(self, name, sev=("hard",), body=None):
+        b = Path(self.t.name) / "bin"
+        b.mkdir(exist_ok=True)
+        p = b / name
+        self.seen = str(Path(self.t.name) / "seen.json")
+        p.write_text(body or FAKE.format(py=sys.executable, seen=self.seen, sev=list(sev), name=name))
+        p.chmod(0o755)
+        return {**os.environ, "PATH": f"{b}:/usr/bin:/bin:/usr/local/bin"}
+
+    def test_all_three(self):
+        self.brief()
+        (self.r / "new.py").write_text("SECRETLESS = 1\n")
+        (self.r / ".env").write_text("TOKEN=abc123\n")
+        before = (self.r / "cart.py").read_text()
+        for n, name in enumerate(("codex", "gemini", "claude"), 1):
+            env = self.fake(name)
+            r = self.flow("review", name, env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            seen = json.loads(Path(self.seen).read_text())
+            self.assertNotEqual(os.path.realpath(seen["cwd"]), os.path.realpath(self.r))
+            self.assertFalse(seen["env"], "ignored secrets must not reach the reviewer")
+            self.assertNotIn("abc123", seen["stdin"])
+            self.assertTrue(seen["new"])
+            self.assertIn("SECRETLESS", seen["stdin"])
+            self.assertEqual(len(self.get("findings.json")["findings"]), n)
+        self.assertEqual((self.r / "cart.py").read_text(), before)
+        self.assertEqual(sh("git worktree list", self.r).stdout.count("\n"), 1)
+        self.assertEqual(sh("git log --oneline --all", self.r).stdout.count("\n"), 1)
+
+    def test_bad_replies_are_not_clean(self):
+        self.brief()
+        (self.r / "new.py").write_text("1\n")
+        for body in ("#!/bin/sh\necho not logged in >&2; exit 1\n", "#!/bin/sh\necho '{}'\n", "#!/bin/sh\necho 'looks good'\n"):
+            r = self.flow("review", "gemini", env=self.fake("gemini", body=body))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not a clean review", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertFalse((self.r / ".flow/findings.json").exists())
+
+    def test_no_change_and_missing(self):
+        self.brief()
+        self.assertIn("no change", self.flow("review", "codex", env=self.fake("codex")).stderr)
+        self.assertIn("not installed", self.flow("review", "gemini", env={**os.environ, "PATH": "/usr/bin:/bin"}).stderr)
+
+
+class Fix(Base):
+    def f(self, *rows):
+        self.js(
+            "findings.json",
+            {
+                "reviews": [{"mode": "review", "tree": "t", "reviewer": "x"}],
+                "findings": [dict(id=f"F{i}", severity=s, status=st, note=n, claim="c") for i, (s, st, n) in enumerate(rows, 1)],
+            },
+        )
+
+    def test_must_fix(self):
+        self.brief()
+        for s in ("blocker", "hard", "medium", "soft"):
+            self.f((s, "open", ""))
+            self.no("fix", "must be fixed")
+            self.f((s, "skipped", "later"))
+            self.no("fix", "must be fixed")
+            self.f((s, "fixed", ""))
+            self.no("fix", "without a note")
+            self.f((s, "fixed", "proof 3"))
+            self.ok("fix")
+            self.f((s, "rejected", "guard at a.py:3"))
+            self.ok("fix")
+
+    def test_could_share(self):
+        d = ("could", "fixed", "p")
+        k = ("could", "skipped", "why")
+        self.f(d, d, k, k, k)
+        self.no("fix", "at least 3")
+        self.f(d, d, d, k, k)
+        self.ok("fix")
+        self.f(k)
+        self.no("fix", "at least 1")
+        self.f(d, k)
+        self.no("fix", "at least 2")
+        self.f(("could", "open", ""))
+        self.no("fix", "no decision")
+
+    def test_rounds(self):
+        self.js("findings.json", {"reviews": [{"mode": "review", "tree": t, "reviewer": "x"} for t in "abc"], "findings": []})
+        self.no("fix", "3 review rounds")
+
+    def test_no_review(self):
+        self.js("findings.json", {"reviews": [], "findings": []})
+        self.no("fix", "no review")
+
+
+class End(Review):
+    def test_audit_and_pr(self):
+        self.broke()
+        self.brief(done_when=[{"text": "x", "proof": ""}])
+        (self.r / "new.py").write_text("1\n")
+        Base.runtests(self)
+        self.flow("review", "codex", env=self.fake("codex", ()))
+        self.no("audit", "no proof linked")
+        self.brief()
+        self.no("audit", "no audit recorded")
+        self.assertEqual(self.flow("review", "gemini", "--mode", "audit", env=self.fake("gemini", ())).returncode, 0)
+        self.ok("audit")
+        self.no("pr", "write .flow/pr.md")
+        p = self.r / ".flow/pr.md"
+        p.write_text("word " * 201)
+        self.no("pr", "201 words")
+        m = "```mermaid\ngraph LR; A-->B\n```\n"
+        p.write_text("ok\n" + m + m)
+        self.no("pr", "2 diagrams")
+        p.write_text("TODO")
+        self.no("pr", "blank")
+        p.write_text("## What changed\nTotals use quantity.\n" + m)
+        self.ok("pr")
+        (self.r / "new.py").write_text("2\n")
+        self.no("pr", "older code")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

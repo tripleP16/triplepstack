@@ -1,0 +1,59 @@
+[
+ {
+  "id": "all-fields",
+  "files": "*.py",
+  "bad": "\\bfields\\s*=\\s*[\\\"']__all__[\\\"']",
+  "say": "A new column becomes public by itself. List the fields."
+ },
+ {
+  "id": "called-default",
+  "files": "*.py",
+  "bad": "\\bdefault\\s*=\\s*(?:timezone\\.now|datetime\\.now|datetime\\.datetime\\.now|date\\.today|datetime\\.date\\.today|uuid\\.uuid4|uuid4)\\(",
+  "say": "Runs once, when the server starts. Pass the function without ()."
+ },
+ {
+  "id": "csrf-off",
+  "files": "*.py",
+  "bad": "^\\s*@csrf_exempt|method_decorator\\(\\s*csrf_exempt",
+  "say": "Lets other sites act as the user. Send the token. Fine for a webhook that checks a signature."
+ },
+ {
+  "id": "unsafe-html",
+  "files": "*.py",
+  "bad": "\\bmark_safe\\(\\s*(?:f[\\\"']|[^\\\"'\\s)])",
+  "say": "Runs whatever is in the text. Use format_html()."
+ },
+ {
+  "id": "unsafe-filter",
+  "files": "*.html *.txt *.djhtml",
+  "bad": "\\|\\s*safe\\b|\\{%\\s*autoescape\\s+off",
+  "say": "Runs whatever is in the text. Leave escaping on, or sanitize it and say where."
+ },
+ {
+  "id": "null-text",
+  "files": "models.py models/*.py",
+  "bad": "\\b(?:Char|Text|Slug|Email|URL)Field\\((?=[^)]*\\bnull\\s*=\\s*True)(?![^)]*\\bunique\\s*=\\s*True)[^)]*\\)",
+  "say": "Two ways to be empty, NULL and ''. Use blank=True, default=''."
+ },
+ {
+  "id": "user-import",
+  "files": "*.py",
+  "not_in": "test_*.py tests/*",
+  "bad": "from django\\.contrib\\.auth\\.models import [^\\n]*\\bUser\\b",
+  "say": "Breaks with a custom user. Use get_user_model(), or settings.AUTH_USER_MODEL in models."
+ },
+ {
+  "id": "lost-update",
+  "files": "*.py",
+  "not_in": "test_*.py tests/*",
+  "bad": "^(\\s*)(\\w+)\\.(\\w+)\\s*[+-]=\\s*[^\\n]+\\n(?:\\1[^\\n]*\\n)?\\1\\2\\.save\\(",
+  "unless_file": "select_for_update",
+  "say": "Two people at once and one change is lost. Use F(), or select_for_update() inside atomic()."
+ },
+ {
+  "id": "real-model-in-migration",
+  "files": "migrations/*.py",
+  "bad": "^from (?!django|\\.\\.?migrations)[\\w.]*models import (?![^\\n]*(?:Manager|QuerySet))",
+  "say": "Breaks when the model changes later. Use apps.get_model()."
+ }
+]

@@ -1,0 +1,51 @@
+[
+ {
+  "id": "if-with-for",
+  "files": "*.vue",
+  "bad": "<[\\w.-]+\\b(?=[^>]*\\sv-for=)(?=[^>]*\\sv-if=)[^>]*>",
+  "say": "v-if and v-for on one element. Filter the list in a computed."
+ },
+ {
+  "id": "key-index",
+  "files": "*.vue",
+  "bad": "<[\\w.-]+\\b(?=[^>]*\\sv-for=\\\"\\(\\s*[^,()\\\"]+,\\s*(i|ix|idx|n|\\w*[iI]ndex)\\s*\\)\\s+(?:in|of)\\s)[^>]*\\s:key=\\\"\\1\\\"",
+  "say": "State ends up on the wrong row when the list changes. Use a stable id. Fine only for a list that never changes."
+ },
+ {
+  "id": "v-html",
+  "files": "*.vue",
+  "bad": "\\sv-html=",
+  "say": "Runs whatever is in the text. Use plain text, or sanitize it and say where."
+ },
+ {
+  "id": "async-computed",
+  "files": "*.vue *.ts *.js",
+  "bad": "\\bcomputed(?:<[^>]*>)?\\(\\s*async\\b",
+  "say": "Gives a promise, not a value, and stops tracking. Use a watcher or the data composable."
+ },
+ {
+  "id": "lost-reactivity",
+  "files": "*.vue *.ts *.js",
+  "bad": "(?:const|let)\\s*\\{[^}]*\\}\\s*=\\s*reactive\\(",
+  "say": "Destructuring reactive() gives fixed copies. Use ref(), or toRefs()."
+ },
+ {
+  "id": "lost-props",
+  "files": "*.vue",
+  "bad": "(?:const|let)\\s*\\{[^}]*\\}\\s*=\\s*(?:withDefaults\\(\\s*)?defineProps\\b",
+  "say": "Before Vue 3.5 these are fixed copies that never update. Use props.x.",
+  "before": "3.5"
+ },
+ {
+  "id": "instance",
+  "files": "*.vue *.ts *.js",
+  "bad": "\\bgetCurrentInstance\\(\\)",
+  "say": "Internal to Vue. Use props, emits, provide and inject, or a composable."
+ },
+ {
+  "id": "mixin",
+  "files": "*.vue *.ts *.js",
+  "bad": "^\\s*mixins\\s*:\\s*\\[",
+  "say": "Hides where things come from. Use a composable."
+ }
+]

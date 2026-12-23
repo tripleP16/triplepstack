@@ -1,0 +1,23 @@
+# Runs when a version tag such as v0.2.0 is pushed. Creates the GitHub release with the skill file.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python tools/release.py check "$TAG"
+      - run: python tests/run.py
+      - run: python tools/release.py package
+      - run: python tools/release.py notes > notes.md
+      - run: gh release create "$TAG" dist/triplepstack.skill --title "$TAG" --notes-file notes.md --verify-tag

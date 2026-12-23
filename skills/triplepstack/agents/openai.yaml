@@ -1,0 +1,5 @@
+interface:
+  display_name: "triplepstack"
+  short_description: "From an idea, a ticket or an old project to a proven pull request"
+policy:
+  allow_implicit_invocation: false

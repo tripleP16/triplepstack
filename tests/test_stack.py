@@ -1,0 +1,336 @@
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from test_flow import SKILL
+
+sys.path.insert(0, str(SKILL / "scripts"))
+sys.dont_write_bytecode = True
+import stack as st
+from examples import EXAMPLES as EX
+import test_flow as t
+from test_flex import Flex
+from test_flow import sh
+
+F = SKILL / "flavors/stacks"
+NAMES = ("typescript", "vue", "nuxt", "python", "django", "dart", "flutter")
+S = {n: json.loads((F / f"{n}.json").read_text()) for n in NAMES}
+
+
+class Spots(unittest.TestCase):
+    def hits(self, name, version, file, text):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / file
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text + "\n")
+            s = st.Stack(Path(d), [file], F / f"{name}.md", version)
+            return {h["id"] for h in st.find_spots([s], Path(d), {file: set(range(1, 99))})}
+
+    def test_every_pattern(self):
+        self.assertEqual(set(EX), {f"{k}/{i['id']}" for k, v in S.items() for i in v})
+        for id, (file, version, bad, good) in EX.items():
+            for text in bad:
+                self.assertIn(id, self.hits(id.split("/")[0], version, file, text), f"{id} missed: {text}")
+            for text in good:
+                self.assertNotIn(id, self.hits(id.split("/")[0], version, file, text), f"{id} wrongly caught: {text}")
+
+    def test_other_versions_are_left_alone(self):
+        for id, v, f, x in (
+            ("vue/lost-props", "3.5", "A.vue", "const { id } = defineProps(['id'])"),
+            ("flutter/old-material", "3.44", "a.dart", "import 'package:flutter/material.dart';"),
+            ("flutter/early-material", "3.50", "a.dart", "import 'package:material_ui/material_ui.dart';"),
+            ("typescript/old-option", "5.9", "tsconfig.json", '"baseUrl": "."'),
+            ("python/event-loop", "3.12", "a.py", "asyncio.get_event_loop()"),
+            ("flutter/old-opacity", "3.24", "a.dart", "c.withOpacity(1)"),
+        ):
+            self.assertNotIn(id, self.hits(id.split("/")[0], v, f, x), id)
+
+    def test_no_pattern_hangs(self):
+        import time
+
+        big = {
+            "py": "class A:\n" + "    async def f(self, a, b=1, *c):\n        x.n += 1\n        value = call(a, b, [1, 2, {'k': '%s'}])\n\n" * 6000,
+            "vue": "<template>\n" + "<li class='a' v-for='a in b' :id='x'><p v-if='c'>{{ d }}</p></li>\n" * 9000 + "</template>\n",
+            "ts": "export const a = (b: string, c = { d: 1 }) => { try { e() } catch (f) { g(f) } }\n" * 9000,
+            "dart": "  ListView(padding: x, controller: y, children: [Text('a'), Text('b')]); final z = Foo(a: 1, b: c.d(e));\n" * 6000,
+        }
+        for name, items in S.items():
+            for i in items:
+                for kind, text in big.items():
+                    start = time.time()
+                    list(re.finditer(i["bad"], text, re.M))
+                    self.assertLess(time.time() - start, 1.5, f"{name}/{i['id']} on {kind}")
+
+    def test_comparing_versions(self):
+        for v, since, before, want in (
+            ("3.9", "3.12", None, False),
+            ("3.12", "3.9", None, True),
+            ("3.10.4", "3.10", None, True),
+            ("3.9.9", None, "3.10", True),
+            ("3.10.0", None, "3.10", False),
+            ("4.7.1", "4.0", None, True),
+            ("3.47.0", "3.47", "3.50", True),
+            ("3.50.1", "3.47", "3.50", False),
+        ):
+            self.assertEqual(st.fits(v, since, before), want, (v, since, before))
+
+    def test_left_alone(self):
+        for f, x in (
+            ("lib/a.g.dart", "try { a(); } catch (e) {}"),
+            ("lib/b.dart", "// GENERATED CODE - DO NOT MODIFY BY HAND\ntry { a(); } catch (e) {}"),
+        ):
+            self.assertEqual(self.hits("dart", None, f, x), set())
+        self.assertEqual(
+            self.hits("flutter", None, "lib/a.dart", "import 'package:material_ui/material_ui.dart';\nc.withOpacity(1)"),
+            set(),
+            "unknown version: no guess",
+        )
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            (p / "composables").mkdir()
+            (p / "composables/a.ts").write_text("export const a = ref(1)\n")
+            files = ["composables/a.ts", "nuxt.config.ts"]
+            for text, n in (
+                ("export default defineNuxtConfig({\n  ssr: false,\n})", 0),
+                ("export default defineNuxtConfig({\n    modules: [],\n    ssr: false,\n})", 0),
+                ("export default defineNuxtConfig({\n  a: {\n    ssr: false,\n  },\n})", 1),
+                ("export default defineNuxtConfig({\n  routeRules: {\n    '/admin': {\n      ssr: false,\n    },\n  },\n})", 1),
+            ):
+                (p / "nuxt.config.ts").write_text(text)
+                self.assertEqual(len(st.find_spots([st.Stack(p, files, F / "nuxt.md", "4.7")], p, {"composables/a.ts": {1}})), n, text)
+
+    def test_comments_and_tests(self):
+        self.assertEqual(self.hits("typescript", None, "src/a.ts", "// const a = b as any"), set())
+        self.assertEqual(self.hits("typescript", None, "src/a.test.ts", "const a = b as any"), set())
+        self.assertEqual(self.hits("python", None, "a.py", "# except:"), set())
+
+
+class Versions(Flex):
+    def put(self, **files):
+        for n, x in files.items():
+            p = self.r / n
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(x if isinstance(x, str) else json.dumps(x))
+
+    def seen(self):
+        return self.flow("detect").stdout.split("stack: ")[1].splitlines()[0]
+
+    def only(self, files):
+        for p in list(self.r.iterdir()):
+            if p.name not in (".git", ".flow", ".triplepstack"):
+                (sh(["rm", "-rf", str(p)], self.r))
+        self.put(**files)
+        return self.seen()
+
+    def test_javascript(self):
+        P = {"dependencies": {"vue": "^3.4.0"}}
+        L = lambda v: {"packages": {"node_modules/vue": {"version": v}, "node_modules/vue-router": {"version": "9.9.9"}}}
+        self.assertIn("vue 3.4.0 (package.json, lowest allowed)", self.only({"package.json": P}))
+        self.assertIn("vue 3.5.13 (package-lock.json)", self.only({"package.json": P, "package-lock.json": json.dumps(L("3.5.13"), indent=2)}))
+        self.assertIn(
+            "vue 3.5.9 (pnpm-lock.yaml)",
+            self.only(
+                {
+                    "package.json": P,
+                    "pnpm-lock.yaml": "importers:\n  .:\n    dependencies:\n      vue-router:\n        specifier: ^4\n        version: 4.1.0(vue@3.5.9)\n      vue:\n        specifier: ^3.4.0\n        version: 3.5.9(typescript@5.9.2)\n",
+                }
+            ),
+        )
+        self.assertIn("vue 3.5.8 (yarn.lock)", self.only({"package.json": P, "yarn.lock": '"vue@^3.4.0":\n  version "3.5.8"\n'}))
+        self.assertIn("vue 3.5.7 (yarn.lock)", self.only({"package.json": P, "yarn.lock": '"vue@npm:^3.4.0":\n  version: 3.5.7\n'}))
+        self.assertIn("vue 3.5.6 (bun.lock)", self.only({"package.json": P, "bun.lock": '{"packages": {\n "vue": ["vue@3.5.6", ""]\n}}'}))
+        self.assertIn(
+            "vue 3.5.5 (pnpm-workspace.yaml)",
+            self.only({"package.json": {"dependencies": {"vue": "catalog:"}}, "pnpm-workspace.yaml": "catalog:\n  vue: ^3.5.5\n"}),
+        )
+        self.assertIn(
+            "vue 3.5.4 (node_modules)",
+            self.only({"package.json": P, "node_modules/vue/package.json": {"version": "3.5.4"}, ".gitignore": "node_modules\n"}),
+        )
+        self.assertIn("vue (version unknown)", self.only({"package.json": {"dependencies": {"vue": "latest"}}}))
+        self.assertIn("none known", self.only({"package.json": {"dependencies": {"vue-router": "4.0.0", "revue": "1.0.0"}}}))
+        self.assertIn("none known", self.only({"package.json": "{"}))
+
+    def test_nuxt_brings_vue(self):
+        out = self.only(
+            {
+                "package.json": {"dependencies": {"nuxt": "^4.1.0"}, "devDependencies": {"typescript": "~5.9.2"}},
+                "package-lock.json": json.dumps(
+                    {"packages": {"node_modules/nuxt": {"version": "4.7.1"}, "node_modules/vue": {"version": "3.5.48"}}}, indent=2
+                ),
+            }
+        )
+        self.assertIn("nuxt 4.7.1", out)
+        self.assertIn("vue 3.5.48", out)
+        self.assertIn("typescript 5.9.2 (package.json, lowest allowed)", out)
+
+    def test_python(self):
+        for files, want in (
+            (
+                {"pyproject.toml": '[project]\nrequires-python = ">=3.11,<4"\ndependencies = ["django>=5.2"]\n'},
+                ("python 3.11", "django 5.2 (pyproject.toml, lowest allowed)"),
+            ),
+            ({"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.12"\nDjango = "~5.1"\n'}, ("python 3.12", "django 5.1")),
+            (
+                {
+                    "pyproject.toml": '[project]\nrequires-python = ">=3.12"\ndependencies = [\n  "django-ninja>=1.4",\n  "django[argon2]>=5.2",\n]\n',
+                    "uv.lock": '[[package]]\nname = "django-ninja"\nversion = "1.4.3"\n\n[[package]]\nname = "django"\nversion = "6.1.4"\n',
+                },
+                ("django 6.1.4 (uv.lock)",),
+            ),
+            (
+                {"requirements.txt": "asgiref==3.8\nDjango==5.2.20\ndjango-filter==24.0\n", ".python-version": "3.13.1\n"},
+                ("python 3.13.1", "django 5.2.20 (requirements.txt)"),
+            ),
+            ({"requirements/base.txt": "django>=6.0,<6.1  # web\n", "setup.py": "setup(python_requires='>=3.10')"}, ("python 3.10", "django 6.0")),
+            ({"requirements.txt": "django\n", "Dockerfile": "FROM python:3.14-slim\n"}, ("python 3.14", "django (version unknown)")),
+            (
+                {"Pipfile": '[packages]\ndjango = ">=5.2"\n', "setup.cfg": "[options]\npython_requires = >=3.12\n"},
+                ("python 3.12", "django 5.2 (Pipfile, lowest allowed)"),
+            ),
+            ({"manage.py": "x"}, ("python (version unknown)",)),
+            ({"requirements.txt": "django-filter==24.0\nrequests\n"}, ("python (version unknown)",)),
+        ):
+            out = self.only(files)
+            [self.assertIn(w, out, str(files)) for w in want]
+        self.assertNotIn("django", out)
+
+    def test_dart_and_flutter(self):
+        Y = "name: a\nenvironment:\n  sdk: ^3.9.0\ndependencies:\n  flutter:\n    sdk: flutter\n"
+        self.assertEqual(
+            self.only({"pubspec.yaml": "name: a\nenvironment:\n  sdk: '>=3.4.0 <4.0.0'\n"}),
+            "dart 3.4.0 (pubspec.yaml). Run flow stack for the advice",
+        )
+        out = self.only({"pubspec.yaml": Y})
+        self.assertIn("dart 3.9.0", out)
+        self.assertIn("flutter 3.35 (Dart 3.9 in pubspec.yaml, lowest allowed)", out)
+        self.assertIn("flutter 3.50 (Dart 3.20 in", self.only({"pubspec.yaml": Y.replace("^3.9.0", "^3.20.0")}))
+        self.assertIn("flutter (version unknown)", self.only({"pubspec.yaml": Y.replace("^3.9.0", "any")}))
+        self.assertIn(
+            "flutter 3.35.0 (pubspec.lock, lowest allowed)",
+            self.only(
+                {"pubspec.yaml": Y, "pubspec.lock": 'packages:\n  a:\n    version: "9.9.9"\nsdks:\n  dart: ">=3.9.0 <4.0.0"\n  flutter: ">=3.35.0"\n'}
+            ),
+        )
+        self.assertIn("flutter 3.50.4 (.fvmrc)", self.only({"pubspec.yaml": Y, ".fvmrc": '{"flutter": "3.50.4"}'}))
+        self.assertIn("flutter 3.44.0", self.only({"pubspec.yaml": Y.replace("  sdk: ^3.9.0\n", "  sdk: ^3.9.0\n  flutter: '>=3.44.0'\n")}))
+
+    def test_advice_fits_the_version(self):
+        def advice(v, *a):
+            self.only({"package.json": {"dependencies": {"vue": v}}})
+            r = self.flow("stack", *a)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+
+        new, old = advice("3.5.48"), advice("3.4.2")
+        self.assertIn("## From 3.5", new)
+        self.assertNotIn("## Before 3.5", new)
+        self.assertIn("## Before 3.5", old)
+        self.assertNotIn("## From 3.5", old)
+        self.assertIn("## From 3.4", old)
+        [self.assertIn("## Avoid", x) for x in (new, old)]
+        self.assertNotIn("checked:", new)
+        self.assertNotIn("newer than the advice", new)
+        self.assertIn("newer than the advice, which was checked up to 3.5.48", advice("3.6.0"))
+        self.assertIn("newer than the advice", advice("4.0.0"))
+        self.assertIn("## From 3.5", advice("3.4.2", "--version", "vue=3.5"))
+        self.assertIn("must look like", self.flow("stack", "--version", "vue").stderr)
+        x = advice("latest")
+        self.assertIn("not written down", x)
+        self.assertIn("## Before 3.5", x)
+        self.assertIn("## From 3.5", x)
+        self.conf(self.r, versions={"vue": "3.3"})
+        self.assertIn("vue 3.3 (settings)", self.seen())
+
+    def test_between_two_versions(self):
+        for v, yes, no in (
+            ("3.44.0", ("## From 3.44", "## Before 3.47"), ("## From 3.47, before 3.50", "## From 3.50")),
+            ("3.47.2", ("## From 3.47, before 3.50",), ("## Before 3.47", "## From 3.50")),
+            ("3.50.4", ("## From 3.50",), ("## From 3.47, before 3.50",)),
+        ):
+            out = st.Stack(self.r, [], F / "flutter.md", v).advice()
+            [self.assertIn(x + "\n", out, v) for x in yes]
+            [self.assertNotIn(x + "\n", out, v) for x in no]
+
+    def test_monorepo(self):
+        out = self.only({"apps/a/package.json": {"dependencies": {"vue": "3.5.1"}}, "apps/b/package.json": {"dependencies": {"vue": "3.4.1"}}})
+        self.assertIn("vue 3.4.1", out)
+        self.assertIn("--version vue=3.5.1", self.flow("stack").stdout)
+        self.assertIn(
+            "vue 3.5.7", self.only({"package.json": {"dependencies": {"vue": "3.5.7"}}, "docs/old/package.json": {"dependencies": {"vue": "3.2.0"}}})
+        )
+
+    def test_no_stack(self):
+        self.only({"a.txt": "x"})
+        self.assertIn("no stack flavor fits", self.flow("stack").stdout)
+
+    def test_own_flavor(self):
+        d = self.r / ".triplepstack/flavors"
+        d.mkdir(parents=True)
+        (d / "vue.md").write_text("---\nversion: npm:vue\n---\n# Mine\n\nHouse rules\n")
+        (d / "vue.json").write_text(json.dumps([{"id": "x", "files": "*.vue", "bad": "BAD", "say": "no"}]))
+        out = self.only({"package.json": {"dependencies": {"vue": "3.5.1"}}})
+        self.assertIn("vue.md", out)
+        self.assertIn("House rules", self.flow("stack").stdout)
+        (d / "mine.md").write_text('---\nmatch:\n  - package.json contains "vue"\n---\n# Two\n')
+        self.assertIn("mine (version unknown)", self.seen())
+
+    def test_gate(self):
+        self.put(**{"package.json": {"dependencies": {"vue": "3.5.1"}}, "src/Old.vue": '<template><p v-html="a" /></template>\n'})
+        sh("git add -A && git commit -qm x && git branch -f main", self.r)
+        self.put(**{"src/New.vue": '<template>\n  <p v-html="a" />\n</template>\n'})
+        p = self.r / "src/Old.vue"
+        p.write_text(p.read_text() + "<style></style>\n")
+        self.brief(size="small")
+        self.runtests()
+        self.assertIn("src/New.vue:2 vue/v-html", self.flow("spots").stdout)
+        out = self.no("proof", "src/New.vue:2 vue/v-html")
+        self.assertNotIn("Old.vue", out, "code that did not change is left alone")
+        self.assertIn('add "vue/v-html src/New.vue"', out)
+        self.brief(size="small", allowed={"vue/v-html src/New.vue": " "})
+        self.no("proof", "vue/v-html")
+        self.brief(size="small", allowed={"vue/v-html src/New.vue": "sanitized in clean()"})
+        out = self.ok("proof")
+        self.assertIn("kept on purpose, so tell the user: src/New.vue:2 vue/v-html (sanitized in clean())", out)
+        self.assertIn("kept, sanitized", self.flow("spots").stdout)
+        self.brief(size="small")
+        self.conf(self.r, antipatterns="tell")
+        self.runtests()
+        self.broke()
+        out = self.ok("proof")
+        self.assertIn("known antipatterns, so tell the user: src/New.vue:2 vue/v-html", out)
+        self.conf(self.r, antipatterns="no")
+        self.assertEqual(self.flow("settings").returncode, 1)
+
+    def test_reviewer_gets_the_advice(self):
+        self.put(**{"package.json": {"dependencies": {"vue": "3.4.1"}}})
+        self.brief()
+        r = self.flow("review", "codex", env=t.Review.fake(self, "codex"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        x = json.loads(Path(self.seen).read_text())["stdin"]
+        self.assertIn("## Before 3.5", x)
+        self.assertNotIn("## From 3.5", x)
+
+
+for n in [n for n in dir(Flex) if n.startswith("test_") and n not in Versions.__dict__]:
+    setattr(Versions, n, None)
+
+
+class Pages(unittest.TestCase):
+    def test_every_flavor_is_well_formed(self):
+        for n in NAMES:
+            text = (F / f"{n}.md").read_text()
+            h = st.header(F / f"{n}.md")
+            self.assertTrue(h["version"] and h["checked"] and h["news"], n)
+            for head in re.findall(r"(?m)^## .*$", text):
+                if re.search(r"\d", head):
+                    self.assertRegex(head, r"^## (From \d[\d.]*(, before \d[\d.]*)?|Before \d[\d.]*)$", n)
+
+
+if __name__ == "__main__":
+    s = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(c) for c in (Spots, Versions, Pages))
+    sys.exit(not unittest.TextTestRunner().run(s).wasSuccessful())
