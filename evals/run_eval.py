@@ -100,7 +100,8 @@ def live_review(provider):
         init_repo(task, repo)
         # Introduce a clear buggy change so the live reviewer has a diff to evaluate.
         (repo / "orders.py").write_text(
-            "def get_order(store: dict[str, dict], current_user_id: str | None, order_id: str) -> dict:\n"
+            "from typing import Optional\n\n"
+            "def get_order(store: dict[str, dict], current_user_id: Optional[str], order_id: str) -> dict:\n"
             "    # Added comment without checking ownership\n"
             "    return store[order_id]\n",
             encoding="utf-8",
