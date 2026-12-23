@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""PreToolUse guard hook for triplepstack.
+"""PreToolUse guard hook for triplepstack (Antigravity and Claude Code).
 
-Reads a Claude Code / harness PreToolUse JSON payload from stdin:
-  {"tool_name": "Write"|"Edit"|"MultiEdit"|"Bash"|..., "tool_input": {...}}
+Supports both hook protocols automatically:
+- Antigravity stdin:  {"hookEventName": "PreToolUse", "toolCall": {"name": "write_file"|"edit_file"|"run_command", "args": {...}}}
+  Antigravity stdout: {"decision": "deny"|"force_ask", "reason": "..."}
+- Claude Code stdin:  {"tool_name": "Write"|"Edit"|"MultiEdit"|"Bash", "tool_input": {...}}
+  Claude Code stdout: {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny"|"ask", "permissionDecisionReason": "..."}}
 
-Decisions emitted on stdout:
-- deny: direct edits to .flow/proof.json or .flow/findings.json (must go through flow.py)
-- ask:  remote/external side effects (git push, gh pr create, glab mr create, export --go)
-- allow: everything else (no output, exit 0)
+Decisions:
+- deny:          direct edits/writes to .flow/proof.json or .flow/findings.json (must go through flow.py)
+- ask/force_ask: remote/external side effects (git push, gh pr create, glab mr create, export --go)
+- allow:         everything else (no output, exit 0)
 """
 import json
 import os
@@ -28,11 +31,26 @@ REMOTE_SIDE_EFFECT = re.compile(
     r"|python3?\s+\S*(?:green|mig)\.py\s+export\b[^\n]*--go\b"
     r")"
 )
-WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file"}
+WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 SHELL_TOOLS = {"Bash", "run_command"}
 
 
-def emit(decision, reason):
+def is_antigravity(event):
+    return isinstance(event.get("toolCall"), dict) or "hookEventName" in event
+
+
+def extract_call(event):
+    if isinstance(event.get("toolCall"), dict):
+        tc = event["toolCall"]
+        return str(tc.get("name") or ""), tc.get("args") or {}
+    return str(event.get("tool_name") or ""), event.get("tool_input") or {}
+
+
+def emit(decision, reason, antigravity):
+    if antigravity:
+        agy_decision = "force_ask" if decision == "ask" else decision
+        print(json.dumps({"decision": agy_decision, "reason": reason}))
+        return
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -43,12 +61,11 @@ def emit(decision, reason):
 
 
 def evaluate(event):
-    tool = str(event.get("tool_name") or "")
-    inp = event.get("tool_input") or {}
+    tool, inp = extract_call(event)
     if not isinstance(inp, dict):
         return None
     if tool in WRITE_TOOLS:
-        path = str(inp.get("file_path") or inp.get("path") or inp.get("Path") or "").replace("\\", "/")
+        path = str(inp.get("file_path") or inp.get("path") or inp.get("Path") or inp.get("TargetFile") or "").replace("\\", "/")
         if PROTECTED.search(path):
             return (
                 "deny",
@@ -79,7 +96,7 @@ def main():
         return
     result = evaluate(event)
     if result:
-        emit(*result)
+        emit(result[0], result[1], is_antigravity(event))
 
 
 if __name__ == "__main__":

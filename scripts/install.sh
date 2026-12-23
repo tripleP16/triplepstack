@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copies triplepstack's modular skills to where Claude Code, Codex and Gemini look for skills. Run again to update.
+# Copies triplepstack's modular skills and plugin bundle for Antigravity, Claude Code, Codex, and Gemini.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 home="$HOME/.triplepstack"
@@ -14,7 +14,7 @@ if [ -d "$HOME/.prod-flow" ] && [ ! -e "$home" ]; then
 fi
 mkdir -p "$home/backup" "$home/flavors" "$home/hooks"
 
-# Never leave backups beside skills: a second copy there would load as a duplicate.
+# Never leave backups beside skills or plugins: a second copy there would load as a duplicate.
 keep() {
   backup=$(mktemp -d "$home/backup/$(date +%Y%m%d-%H%M%S)-XXXX")
   mv "$1" "$backup/"
@@ -48,6 +48,25 @@ for target_root in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
   done
 done
 
+# Install native Antigravity plugin bundle (skills + PreToolUse guard hook) to ~/.gemini/config/plugins/triplepstack.
+agy_plugins="$HOME/.gemini/config/plugins"
+agy_to="$agy_plugins/triplepstack"
+mkdir -p "$agy_plugins"
+if [ "$repo" != "$agy_to" ]; then
+  if [ -e "$agy_to" ]; then
+    keep "$agy_to" "kept your previous Antigravity plugin copy in"
+  fi
+  mkdir -p "$agy_to/skills" "$agy_to/hooks"
+  cp "$repo/plugin.json" "$agy_to/plugin.json"
+  cp "$repo/hooks.json" "$agy_to/hooks.json"
+  cp "$repo/hooks/guard.py" "$agy_to/hooks/guard.py"
+  cp "$repo/README.md" "$agy_to/README.md"
+  [ -f "$repo/LICENSE" ] && cp "$repo/LICENSE" "$agy_to/LICENSE"
+  for name in $SKILLS; do
+    cp -R "$repo/skills/$name" "$agy_to/skills/$name"
+  done
+fi
+
 # Copy the PreToolUse guard hook helper into ~/.triplepstack/hooks/ for optional manual setup.
 if [ -d "$repo/hooks" ]; then
   cp "$repo/hooks/guard.py" "$home/hooks/guard.py"
@@ -56,7 +75,7 @@ fi
 
 now=$(version "$repo/skills/triplepstack-flow")
 if [ -n "$was" ] && [ "$was" != "$now" ]; then
-  echo "triplepstack $was -> $now installed ($SKILLS) for Claude Code, Codex and Gemini. Restart any open session."
+  echo "triplepstack $was -> $now installed ($SKILLS) for Antigravity, Claude Code, Codex and Gemini. Restart any open session."
 else
-  echo "triplepstack $now installed ($SKILLS) for Claude Code, Codex and Gemini. Restart any open session."
+  echo "triplepstack $now installed ($SKILLS) for Antigravity, Claude Code, Codex and Gemini. Restart any open session."
 fi
