@@ -45,7 +45,7 @@ Two kinds of file, so that flows can be explored at the same time. Paths are rel
 
 - **`at`** of an entry is `told` when it is not in the code, such as a job set up on the server.
 - **Ids** of features and findings start with the id of their flow.
-- **`code`** is a short quote, copied exactly. The script looks for it at that line.
+- **`code`** is a short quote of the whole statement or condition, copied exactly: at least 6 characters and two words or symbols, without cutting a name in two. The script looks for it at that line.
 - **`example`** can be run on the old and the new version. Needed for every rule and for findings to `keep` or `fix`.
 - **`kind`:** caveat, bug, security. **`proof`:** ran, read, user. With `user`, leave out `at` and `code`.
 - **`decision`:** keep, fix (with `instead`), drop, later.

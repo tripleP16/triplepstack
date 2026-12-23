@@ -5,6 +5,7 @@
 3. Fix the cause, in the smallest way. A fix that grows into new work goes back to the user.
 4. Record every decision through the CLI (never edit `.flow/findings.json` directly):
    `flow mark <ID> <fixed|rejected|skipped> --note "<how it was proven>"`
+   Mark a finding fixed after the change is made and proven, not before: the script records the code as it is then.
 5. Run stage 5 again if it is part of this run.
 6. If you fixed a `blocker` or `hard` finding, run one more review round on the changed code (fresh subagent via `flow record-review`, or the external provider that found it via `flow review <name>`).
 

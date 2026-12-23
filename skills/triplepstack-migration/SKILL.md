@@ -54,7 +54,7 @@ Set `decided` on the flow after they answer. Tell them about security problems a
 
 ## 5. Specs and export
 
-Run `mig check` until it prints READY. It also names every source file nobody looked at. Then `mig show` writes one spec per flow. Show the list it prints, say where the files are, and ask what to change. If they want the specs in the project, use `--out <folder>`.
+Run `mig check` until it prints READY. It also names every source file nobody looked at. Then `mig show` writes one spec per flow. Show the list it prints, say where the files are, and ask what to change. If they want the specs in the project, use `--out <folder>`. It replaces only files that `mig show` wrote, and stops at any other file with the same name.
 
 Then ask: "Do you want these in Linear, in Jira, in GitHub Issues, or only as files?" Ask for the team, project or repository, and follow `export/<linear|jira|github>.md` in this folder, with `mig` as the command. Each flow becomes a parent issue with its features under it.
 

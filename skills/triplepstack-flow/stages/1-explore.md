@@ -9,6 +9,6 @@ Whenever your tool supports subagents, delegate exploration to one or more fresh
    - **Contradictions:** request against code, docs against code, two places that do the same thing differently.
    - **Reuse:** components, helpers and patterns that already exist. Search before you say there are none.
    - **Problems:** edge cases, other users of the same data or API, old data, and the risks listed in `SKILL.md`.
-3. For a bug, find one fast command that fails because of it: `flow run --kind repro --keep-going -- <command>`. Look for the cause only after it fails for the right reason.
+3. For a bug, find one fast command that fails because of it: `flow run --kind repro --keep-going -- <command>`. Look for the cause only after it fails for the right reason. A test that cannot load, or that collects nothing, fails for the wrong one and does not count.
 
 Report in ten lines or fewer, worst problem first, with `file:line` for each claim.

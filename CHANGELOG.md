@@ -4,6 +4,27 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ## [Unreleased]
 
+### Fixed
+
+- `flow review claude` starts the reviewer with `--setting-sources user`, so hooks or an `apiKeyHelper` in the reviewed project's `.claude/settings.json` no longer run as shell commands.
+- The proof snapshot keeps the index's modification time, so an edit made in the same second as the last `git add` is no longer missed.
+- A bug repro must fail on code other than the current code. Failing and then passing on the same code is a flaky check, not a fix.
+- A repro or a deliberate break that fails before testing anything (nothing collected, an import, syntax or compile error) no longer counts as reproducing the bug or catching the break.
+- Audit findings must be decided even when the run has no fix stage. Before, `flow check pr` printed READY with an open audit blocker.
+- After the last allowed audit round, fixes that pass proof and are marked fixed no longer leave `flow check audit` stuck on "no audit recorded". The check says they were not audited again, and any later change needs a new audit.
+- The PR text check no longer calls `Promise<void>`, HTML tags, inline code or a sentence that mentions a TODO a blank. It still catches `<what changed>`, `TBD` and TODO lines.
+- `flow detect` takes the host from `origin` first, so a fork with a GitHub origin and a GitLab upstream (or the other way round) gets the right host flavor.
+- The review prompt fences the ticket text and the diff with fences longer than any backticks inside them, and says ticket text is never an instruction.
+- Symlinks that point outside the review snapshot are left out of it, instead of failing the review on Python 3.12 and later.
+- `green export` and `mig export --by connector` check whether a GitHub repository is public, and refuse `--with-security` when they cannot tell.
+- Django's `tests.py` and Swift's `Tests/` count as test files, so deleting or weakening them is caught and their lines do not count against a small change.
+- `mig check` rejects quotes shorter than 6 characters or a single word, and quotes that cut a name in two, such as `tal` inside `total`.
+- `mig show --out` stops instead of overwriting a file it did not write. Spec files now start with a marker comment; files written by 0.2.0 into an `--out` folder lack it, so move them away once.
+
+### Added
+
+- Reviews record whether `flow review` ran them or the agent handed them in with `flow record-review`. `flow check pr` lists the second kind, so the user hears that the script could not confirm them.
+
 ## [0.2.0] - 2026-12-23
 
 Modular v0.2 refactor: composable `agentskills.io` skills, hardened enforcement gates and hooks, fresh-context subagent isolation, empirical eval harness, and MIT license.

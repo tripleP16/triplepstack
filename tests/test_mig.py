@@ -218,6 +218,9 @@ class Mig(unittest.TestCase):
         c = lambda **k: lambda f: f["findings"][1].update(k)
         self.bad("is not at src/cart.js:1, it is at line 9", P, None, r(at="src/cart.js:1"))
         self.bad("nor anywhere else", P, None, r(code="total > 50"))
+        self.bad("too short to show anything", P, None, r(code="tal"))
+        self.bad("too short to show anything", P, None, r(code="total"))
+        self.bad("nor anywhere else", P, None, r(code="otal >= 5"))
         self.bad("must quote", P, None, r(code=""))
         self.bad("no file src/basket.js", P, None, c(at="src/basket.js:3"))
         self.bad("password or key", P, None, r(at="src/cart.js:12", code="'mysql://root:hunter22@db/shop'"))
@@ -388,6 +391,11 @@ class Mig(unittest.TestCase):
         (self.d / "docs/spec/mine.md").write_text("x")
         self.run_("show", "--out", "docs/spec")
         self.assertTrue((self.d / "docs/spec/mine.md").is_file())
+        (self.d / "docs/spec/index.md").write_text("# Our own index\n")
+        r = self.run_("show", "--out", "docs/spec")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("index.md in docs/spec was not written by mig show", r.stderr)
+        self.assertEqual((self.d / "docs/spec/index.md").read_text(), "# Our own index\n")
 
     G = ("--to", "github", "--where", "acme/shop")
 
@@ -429,6 +437,23 @@ class Mig(unittest.TestCase):
         (self.d / ".migration/export.json").unlink()
         self.assertIn("anyone can read", self.code(*self.G)[1])
         self.assertEqual(self.made(), [])
+
+    def test_public_check_with_a_connector(self):
+        # The agent creates connector issues itself, so the script must still refuse a public repository for security.
+        self.two()
+        self.world(vis="PUBLIC")
+        r = self.run_("export", *self.G, "--by", "connector", "--with-security")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is public", r.stderr)
+        self.world(vis="PUBLIC", noaccess=True)
+        r = self.run_("export", *self.G, "--by", "connector", "--with-security")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot check whether acme/shop is public (Could not resolve", r.stderr)
+        r = self.run_("export", *self.G, "--by", "connector")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("could not check whether acme/shop is public", r.stdout)
+        (self.bin / "gh").unlink()
+        self.assertIn("(gh is not installed), so security", self.run_("export", *self.G, "--by", "connector", "--with-security").stderr)
 
     def test_only_what_was_agreed(self):
         c, _ = self.code(*self.G)
