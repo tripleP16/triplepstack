@@ -3,7 +3,7 @@
 
 Modes:
   --dry-run               Validate all task fixtures (bug fails, reference passes, flow.py runs).
-  --live-review PROVIDER  Run a live smoke test of 'flow.py review <claude|codex|gemini>'.
+  --live-review PROVIDER  Run a live smoke test of 'flow.py review <claude|codex>'.
   --provider PROVIDER     Run A/B comparison (baseline vs triplepstack-flow) on tasks.
 """
 import argparse
@@ -120,9 +120,7 @@ def live_review(provider):
 def agent_command(provider, prompt):
     if provider == "claude":
         return ["claude", "--print", "--permission-mode", "acceptEdits", prompt]
-    if provider == "codex":
-        return ["codex", "exec", "--full-auto", prompt]
-    return ["gemini", "--approval-mode", "auto_edit", "--prompt", prompt]
+    return ["codex", "exec", "--full-auto", prompt]
 
 
 def run_ab(provider, tasks, out_path):
@@ -167,8 +165,8 @@ def run_ab(provider, tasks, out_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="verify task fixtures and flow.py without live API calls")
-    parser.add_argument("--live-review", choices=("claude", "codex", "gemini"), help="live smoke test of flow.py review <provider>")
-    parser.add_argument("--provider", choices=("claude", "codex", "gemini"), help="provider CLI for A/B eval")
+    parser.add_argument("--live-review", choices=("claude", "codex"), help="live smoke test of flow.py review <provider>")
+    parser.add_argument("--provider", choices=("claude", "codex"), help="provider CLI for A/B eval")
     parser.add_argument("--task", default="all", help="task id(s), comma separated, or 'all'")
     parser.add_argument("--out", default="", help="optional JSON output file for A/B results")
     args = parser.parse_args()

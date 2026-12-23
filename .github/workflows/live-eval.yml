@@ -9,7 +9,6 @@ on:
         options:
           - claude
           - codex
-          - gemini
       mode:
         description: "Evaluation mode"
         required: true
@@ -44,13 +43,11 @@ jobs:
           case "${{ inputs.provider }}" in
             claude) npm install -g @anthropic-ai/claude-code ;;
             codex)  npm install -g @openai/codex ;;
-            gemini) npm install -g @google/gemini-cli ;;
           esac
       - name: Run live evaluation
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ "${{ inputs.mode }}" = "live-review" ]; then
             python evals/run_eval.py --live-review "${{ inputs.provider }}" | tee eval-result.json

@@ -1,6 +1,6 @@
 # triplepstack
 
-Three modular, script-verified skills for **Claude Code, Codex, and Gemini**—plus a tamper-resistant `PreToolUse` hook and an empirical A/B eval harness.
+Three modular, script-verified skills for **Antigravity, Claude Code, and Codex**—plus a dual-protocol `PreToolUse` tamper/push guard hook and an empirical A/B eval harness.
 
 The agent does the work. Deterministic scripts check it: real tests must pass on the exact current git tree, findings must be proven fixed after code changes, and migration quotes must exist at `file:line`.
 
@@ -23,32 +23,39 @@ flowchart LR
 
 You need git and Python 3.9 or newer.
 
-### Option A: `skills.sh` (install all or one skill)
+### Option A: Antigravity Native Plugin (includes `PreToolUse` guard hook)
+
+This repository ships native Antigravity [`plugin.json`](plugin.json) and [`hooks.json`](hooks.json) at the repo root. Run `sh triplepstack/install.sh` (which installs the complete plugin bundle into `~/.gemini/config/plugins/triplepstack/`), or copy/register it in a workspace under `.agents/plugins/triplepstack/`. Once installed, manage it from Antigravity's **Customizations / Plugins** page.
+
+### Option B: `skills.sh` (install all or one skill)
 
 ```sh
 npx skills add tripleP16/triplepstack
 ```
 
-### Option B: Claude Code Plugin (includes `PreToolUse` guard hook)
+### Option C: Claude Code Plugin (includes `PreToolUse` guard hook)
 
 This repository includes `.claude-plugin/plugin.json` and `hooks/hooks.json`, which wire the three skills and `hooks/guard.py` automatically in Claude Code.
 
-### Option C: Local script install (Claude Code, Codex, Gemini)
+### Option D: Local script install (Antigravity, Claude Code, Codex)
 
 ```sh
 git clone https://github.com/tripleP16/triplepstack.git
 sh triplepstack/install.sh
 ```
 
-This copies all three skills identically to `~/.claude/skills` and `~/.agents/skills`, backs up any previous monolithic `triplepstack` install to `~/.triplepstack/backup`, and copies the guard hook to `~/.triplepstack/hooks/`. Restart any open session.
+This installs:
+- Native Antigravity plugin bundle (`plugin.json`, `hooks.json`, `hooks/guard.py`, and all three skills) to `~/.gemini/config/plugins/triplepstack`
+- All three skills identically to `~/.claude/skills` and `~/.agents/skills` (Claude Code, Codex)
+- Previous monolithic `triplepstack` installs backed up safely to `~/.triplepstack/backup`
 
-For optional cross-provider code reviews, install and sign in to `claude`, `codex`, or `gemini`. For pull requests, install `gh` or `glab`.
+For optional cross-provider code reviews, install and sign in to `claude` or `codex`. For pull requests, install `gh` or `glab`.
 
 ## Tamper-Resistant Guard Hook
 
-`hooks/guard.py` is a zero-dependency `PreToolUse` hook that:
+`hooks/guard.py` is a zero-dependency dual-protocol `PreToolUse` hook supporting both **Antigravity** (`hooks.json`, protojson `toolCall` / `{"decision": "deny"|"force_ask"}`) and **Claude Code** (`hooks/hooks.json`, `hookSpecificOutput`):
 - **Blocks (`deny`)** direct edits or shell writes to `.flow/proof.json` and `.flow/findings.json` (forcing all proof runs through `flow run` and finding updates through `flow mark` / `flow review` / `flow record-review`).
-- **Requires confirmation (`ask`)** before `git push`, `gh pr create`, `glab mr create`, or `green.py`/`mig.py export --go`.
+- **Requires confirmation (`force_ask` in Antigravity, `ask` in Claude Code)** before `git push`, `gh pr create`, `glab mr create`, or `green.py`/`mig.py export --go`.
 
 ## Use
 
@@ -64,7 +71,7 @@ All three skills support automatic discovery when relevant, or explicit invocati
 | `triplepstack-greenfield` | Interviews you, maps flows, writes stories, exports issues |
 | `triplepstack-migration` | Audits an old codebase, quotes every rule/bug, writes specs, exports issues |
 
-By default, Review and Audit use a **fresh read-only subagent** on your current provider (`flow record-review`)—no extra vendor subscriptions required. Cross-provider reviews (`flow review claude|codex|gemini`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo and no `.env`/key files) whenever configured or installed.
+By default, Review and Audit use a **fresh read-only subagent** on your current provider (`flow record-review`)—no extra vendor subscriptions required. Cross-provider reviews (`flow review claude|codex`) run inside clean `git archive` snapshots (no `.git` pointer back to your repo and no `.env`/key files) whenever configured or installed.
 
 ## Stacks
 
@@ -87,7 +94,7 @@ By default, Review and Audit use a **fresh read-only subagent** on your current 
 Put overrides in `~/.triplepstack/settings.json` (global) or `.triplepstack/settings.json` (project, wins):
 
 ```json
-{ "tracker": "linear", "review": ["claude", "codex"], "audit": ["gemini"], "antipatterns": "must_fix" }
+{ "tracker": "linear", "review": ["claude", "codex"], "audit": ["codex"], "antipatterns": "must_fix" }
 ```
 
 | Setting | Default | Meaning |
@@ -96,7 +103,7 @@ Put overrides in `~/.triplepstack/settings.json` (global) or `.triplepstack/sett
 | `could_share` | `0.0` | Share of optional `could` findings required (`0.0` = optional) |
 | `antipatterns` | `tell` | `tell` reports advisory regex hits; `must_fix` blocks proof gate |
 | `stops` | `plan, pr` | Mandatory human stops (`pr` cannot be removed) |
-| `review`, `audit` | `[]` (fresh subagent) | Optional cross-provider CLIs: `claude`, `codex`, `gemini` |
+| `review`, `audit` | `[]` (fresh subagent) | Optional cross-provider CLIs: `claude`, `codex` |
 | `tracker` | asks | `linear`, `jira`, or `github` for bare keys like `ENG-123` |
 | `ticket_updates` | `ask` | `never` stops offering to update tickets after opening a PR |
 | `versions` | detected from lockfiles | Manual overrides, e.g. `{"flutter": "3.50"}` |
@@ -140,7 +147,7 @@ python3 evals/run_eval.py --provider claude --task all --out evals/results.json
 
 ## Not tested live yet
 
-- Live A/B eval trajectories across `claude`, `codex`, and `gemini`, opening real PRs, and creating real Jira/Linear tickets (automated CI runs unit tests + `evals/run_eval.py --dry-run`; run `--live-review` and `--provider` locally with authenticated CLIs before tagging `1.0.0`).
+- Live A/B eval trajectories across `claude` and `codex`, opening real PRs, and creating real Jira/Linear tickets (automated CI runs unit tests + `evals/run_eval.py --dry-run`; run `--live-review` and `--provider` locally with authenticated CLIs before tagging `1.0.0`).
 - Dart and Flutter advice is derived from official docs and source code without running Dart/Flutter toolchains in CI.
 
 ## Thanks

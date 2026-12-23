@@ -21,8 +21,11 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ("triplepstack-flow", "triplepstack-greenfield", "triplepstack-migration")
 SKILL_PAGES = [ROOT / "skills" / name / "SKILL.md" for name in SKILLS]
 FLOW_SKILL = ROOT / "skills/triplepstack-flow"
+AGY_PLUGIN_JSON = ROOT / "plugin.json"
+AGY_HOOKS_JSON = ROOT / "hooks.json"
 PLUGIN_JSON = ROOT / ".claude-plugin/plugin.json"
 MARKETPLACE_JSON = ROOT / ".claude-plugin/marketplace.json"
+AGY_ALLOWED_FIELDS = {"name", "displayName", "description", "version", "author", "homepage", "repository", "logo", "suggestedPrompts", "disabled"}
 CHANGES, README, LICENSE = ROOT / "CHANGELOG.md", ROOT / "README.md", ROOT / "LICENSE"
 FIELD = re.compile(r'^(  version: ")([^"]+)(")$', re.M)
 NUMBER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
@@ -65,6 +68,19 @@ def problems(tag=""):
         other = page_version(page)
         if other != version:
             found.append(f"{page.relative_to(ROOT)} says {other}, expected {version}")
+    if AGY_PLUGIN_JSON.exists():
+        agy = json.loads(AGY_PLUGIN_JSON.read_text(encoding="utf-8"))
+        if agy.get("version") != version:
+            found.append(f"plugin.json says {agy.get('version')}, expected {version}")
+        unknown = sorted(set(agy) - AGY_ALLOWED_FIELDS)
+        if unknown:
+            found.append(f"plugin.json has unsupported Antigravity fields: {', '.join(unknown)}")
+        if len(agy.get("suggestedPrompts", [])) > 3:
+            found.append("plugin.json suggestedPrompts must have at most 3 items")
+    else:
+        found.append("plugin.json is missing")
+    if not AGY_HOOKS_JSON.exists():
+        found.append("hooks.json is missing")
     if PLUGIN_JSON.exists():
         pv = json.loads(PLUGIN_JSON.read_text(encoding="utf-8")).get("version")
         if pv != version:
@@ -131,6 +147,7 @@ def cmd_new(args):
         die("the tests fail, so nothing was changed")
     for page in SKILL_PAGES:
         page.write_text(FIELD.sub(rf"\g<1>{new}\g<3>", page.read_text(encoding="utf-8")), encoding="utf-8")
+    update_json_version(AGY_PLUGIN_JSON, new)
     update_json_version(PLUGIN_JSON, new)
     update_json_version(MARKETPLACE_JSON, new)
     changes = CHANGES.read_text(encoding="utf-8")
@@ -150,8 +167,9 @@ def cmd_package(args):
     out.parent.mkdir(exist_ok=True)
     roots = [ROOT / "skills", ROOT / "hooks", ROOT / ".claude-plugin"]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-        if LICENSE.exists():
-            package.write(LICENSE, "LICENSE")
+        for single in (LICENSE, AGY_PLUGIN_JSON, AGY_HOOKS_JSON):
+            if single.exists():
+                package.write(single, single.name)
         for folder in roots:
             if not folder.exists():
                 continue

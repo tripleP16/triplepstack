@@ -24,7 +24,7 @@ import stack
 
 SKILL = Path(__file__).resolve().parent.parent
 SEVERITIES = ("blocker", "hard", "medium", "soft", "could")
-TOOLS = ("claude", "codex", "gemini")
+TOOLS = ("claude", "codex")
 MAX_DIFF = 300_000
 STAGES = ("explore", "refine", "plan", "implement", "proof", "review", "fix", "audit", "pr")
 MODES = {
@@ -511,9 +511,6 @@ def reviewer_command(name, schema_file, out_file, copy, model, empty_mcp):
     if name == "codex":
         return ["codex", "exec", *chosen, "--sandbox", "read-only", "--ephemeral", "--cd", str(copy),
                 "--output-schema", str(schema_file), "--output-last-message", str(out_file), "-"]
-    if name == "gemini":
-        # Default mode denies writes/shell in headless runs without bypassing folder trust (--skip-trust).
-        return ["gemini", *chosen, "--approval-mode", "default", "--output-format", "json", "--prompt", prompt]
     return ["claude", "--print", *chosen, "--tools", "Read,Grep,Glob",
             "--mcp-config", str(empty_mcp), "--strict-mcp-config", "--no-session-persistence",
             "--output-format", "json", "--json-schema", json.dumps(SCHEMA), prompt]
@@ -1006,7 +1003,7 @@ def main():
     review.add_argument("--timeout", type=int, default=1200)
     review.set_defaults(run=cmd_review)
     rec = commands.add_parser("record-review", help="record a fresh subagent review/audit JSON payload")
-    rec.add_argument("--reviewer", default="subagent", help="reviewer label (e.g. subagent, claude, codex, gemini)")
+    rec.add_argument("--reviewer", default="subagent", help="reviewer label (e.g. subagent, claude, codex)")
     rec.add_argument("--mode", choices=("review", "audit"), default="review")
     rec.add_argument("--file", default="", help="path to JSON file (default: read stdin)")
     rec.set_defaults(run=cmd_record_review)

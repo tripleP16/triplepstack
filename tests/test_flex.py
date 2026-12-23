@@ -200,15 +200,15 @@ class Flex(Base):
 
 
 class FlexReview(t.Review):
-    test_all_three = test_bad_replies_are_not_clean = test_no_change_and_missing = None
-    test_gemini_prose_with_extra_braces_parses = test_record_review_and_mark_enforce_code_change_and_rereview = None
+    test_all_reviewers = test_bad_replies_are_not_clean = test_no_change_and_missing = None
+    test_prose_with_extra_braces_parses = test_record_review_and_mark_enforce_code_change_and_rereview = None
 
     def test_review_alone_and_model(self):
         (self.r / "new.py").write_text("1\n")
         (self.r / ".triplepstack").mkdir()
         (self.r / ".triplepstack/settings.json").write_text('{"models":{"codex":"m-1"}}')
         self.assertEqual(self.flow("start", "--goal", "check it", "--mode", "review").returncode, 0)
-        for n, has in (("codex", True), ("gemini", False)):
+        for n, has in (("codex", True), ("claude", False)):
             r = self.flow("review", n, env=self.fake(n))
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual("m-1" in json.loads(Path(self.seen).read_text())["argv"], has)

@@ -6,7 +6,6 @@
 2. Look for work items with the same titles first, with the Atlassian connector or `acli jira workitem search --jql 'project = ABC AND summary ~ "words"' --json`. If neither is connected:
    - Claude: `claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp`, then `/mcp` to sign in
    - Codex: `codex mcp add atlassian --url https://mcp.atlassian.com/v2/mcp`
-   - Gemini: `gemini mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp`, then `/mcp auth atlassian`
 3. `<cmd> export --to jira --where ABC` changes nothing. It prints the list and a code. Show it and wait for a yes.
 4. Run it again with `--go <code>`.
    - With `acli` installed, it creates them all and prints which ones need a "blocks" link.
