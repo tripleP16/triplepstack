@@ -14,7 +14,7 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Round-2+ review prompts include previously rejected findings (as untrusted context to verify) to reduce review oscillation.
 - `flow doctor` (runtime, git, settings, and optional CLI check) and `flow summary` (session telemetry).
 - Modularized `skills/triplepstack-flow/scripts/flow.py` into focused stdlib modules (`git_ops.py`, `tickets.py`, `review.py`, `gates.py`, `flow.py`).
-- Parallelized `tests/run.py`, added `ruff` lint and `macos-latest` to CI, expanded `evals/tasks/` to 8 multi-file/security/concurrency tasks, and added `--flow-mode full` to `evals/run_eval.py`.
+- Parallelized `tests/run.py`, added `ruff` lint and `--dry-run` evals to CI, expanded `evals/tasks/` to 8 multi-file/security/concurrency tasks, and added `--flow-mode full` to `evals/run_eval.py`.
 
 ### Fixed
 
