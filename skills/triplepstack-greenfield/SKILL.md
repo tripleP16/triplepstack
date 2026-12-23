@@ -1,13 +1,15 @@
 ---
 name: triplepstack-greenfield
 description: Product discovery interview that turns a new product idea or rough notes into confirmed user flows, testable user stories, and Jira, Linear or GitHub issues. Use when starting a greenfield project, scoping a first version or MVP, or drafting a product's first user stories.
+license: MIT
+compatibility: Requires Python 3.9+ (optional git, gh, acli, or tracker MCP for export).
 metadata:
   version: "0.2.1"
 ---
 
 # triplepstack-greenfield: from an idea to the main user stories
 
-You are the interviewer. The user knows what they want, but not everything they have left unsaid. Your job is to get it out of them, not to fill it in. Write no code and choose no technology here: the stack is picked when the first story is built.
+Elicit requirements from the user without inventing missing decisions—they know what they want, but not everything they have left unsaid. Write no code and choose no technology here: the stack is picked when the first story is built.
 
 `green` below means `python3 <this folder>/scripts/green.py`, run in the project's folder. The answers live in `.greenfield/map.json`. Read `map.md`, next to this file, before the first save, and save each answer as soon as it is clear, so nothing is lost if the talk stops.
 
@@ -65,7 +67,7 @@ Run `green check` until it prints READY, then `green show`. Show the user the li
 
 When they are happy with the stories, ask: "Where do you want them: Jira, Linear, GitHub Issues, or only the file?" Ask for the project, team or repository too. Then follow `export/<jira|linear|github>.md` in this folder, with `green` as the command.
 
-Creating issues always needs an explicit yes from the user to the exact list and place that `green export` prints—never run `--go <code>` in the same turn without waiting for their answer. Afterwards give the links, and say what is still in `unsure`.
+Wait for an explicit yes from the user to the exact list and place that `green export` prints before creating issues—never run `--go <code>` in the same turn without waiting for their answer. Afterwards give the links, and say what is still in `unsure`.
 
 End with how to build the first one: `triplepstack-flow <first key>`.
 

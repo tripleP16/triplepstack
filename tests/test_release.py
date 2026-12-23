@@ -80,6 +80,12 @@ class Release(Copy):
         # Drift between shared issues.py copies is caught.
         (self.repo / "skills/triplepstack-greenfield/scripts/issues.py").write_text("# drifted\n")
         self.assertIn("shared file 'scripts/issues.py' differs", self.release("check").stdout)
+        # Missing native agent or legacy install.sh is caught.
+        (self.repo / "agents/triplepstack-reviewer.md").unlink()
+        (self.repo / "install.sh").write_text("#!/bin/sh\n")
+        out2 = self.release("check").stdout
+        self.assertIn("agents/triplepstack-reviewer.md is missing", out2)
+        self.assertIn("legacy installer 'install.sh' should not exist", out2)
 
     def test_new_version(self):
         old = self.version()
@@ -114,8 +120,34 @@ class Release(Copy):
         names = zipfile.ZipFile(self.repo / "dist/triplepstack.skill").namelist()
         for skill in SKILLS:
             self.assertIn(f"skills/{skill}/SKILL.md", names)
+        for agent in ("triplepstack-reviewer", "triplepstack-auditor", "triplepstack-explorer", "triplepstack-worker"):
+            self.assertIn(f"agents/{agent}.md", names)
         self.assertIn("LICENSE", names)
         self.assertFalse([n for n in names if "pycache" in n])
+
+    def test_q4_2026_agents_and_npx_only(self):
+        self.assertFalse((self.repo / "install.sh").exists())
+        self.assertFalse((self.repo / "scripts/install.sh").exists())
+        for name in ("triplepstack-reviewer", "triplepstack-auditor", "triplepstack-explorer"):
+            text = (self.repo / "agents" / f"{name}.md").read_text(encoding="utf-8")
+            head = re.match(r"---\n(.*?)\n---", text, re.S)
+            self.assertIsNotNone(head, name)
+            fm = head.group(1)
+            self.assertIn(f"name: {name}", fm)
+            self.assertIn("disallowedTools:", fm)
+            self.assertIn("maxTurns:", fm)
+            if name in ("triplepstack-reviewer", "triplepstack-auditor"):
+                self.assertIn("omitClaudeMd: true", fm)
+                self.assertIn("effort: high", fm)
+            else:
+                self.assertIn("model: haiku", fm)
+                self.assertIn("effort: low", fm)
+        worker = (self.repo / "agents/triplepstack-worker.md").read_text(encoding="utf-8")
+        whead = re.match(r"---\n(.*?)\n---", worker, re.S)
+        self.assertIsNotNone(whead)
+        self.assertIn("isolation: worktree", whead.group(1))
+        self.assertIn("effort: medium", whead.group(1))
+        self.assertIn("maxTurns:", whead.group(1))
 
     def test_old_settings_folder_in_a_project(self):
         (self.repo / ".prod-flow").mkdir()

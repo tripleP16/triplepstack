@@ -1,0 +1,41 @@
+[
+ {
+  "id": "dangerously-set-html",
+  "files": "*.tsx *.jsx",
+  "bad": "\\bdangerouslySetInnerHTML\\b",
+  "unless_around": "DOMPurify|sanitize|purify",
+  "say": "Runs untrusted HTML in the page. Render plain text or sanitize with DOMPurify first."
+ },
+ {
+  "id": "index-key",
+  "files": "*.tsx *.jsx",
+  "bad": "\\.map\\(\\s*\\(\\s*\\w+\\s*,\\s*(index|idx)\\s*\\)\\s*=>[^;\\n]{0,120}\\bkey=\\{\\s*\\1\\s*\\}",
+  "say": "Using the array index as key breaks component state when rows reorder or filter. Use a stable id."
+ },
+ {
+  "id": "async-use-effect",
+  "files": "*.ts *.tsx *.js *.jsx",
+  "bad": "\\buse(?:Layout|Insertion)?Effect\\(\\s*async\\b",
+  "say": "An async effect returns a Promise instead of a cleanup function. Define and call an async function inside it."
+ },
+ {
+  "id": "state-mutation",
+  "files": "*.ts *.tsx *.js *.jsx",
+  "bad": "\\bset[A-Z]\\w*\\(\\s*\\w+\\.(?:push|pop|splice|sort|reverse)\\(",
+  "say": "Mutates existing state in place and may skip re-rendering. Create a new array copy instead."
+ },
+ {
+  "id": "forward-ref",
+  "files": "*.ts *.tsx *.js *.jsx",
+  "bad": "\\bforwardRef\\s*(?:<[^\\n>]*>)?\\s*\\(",
+  "from": "19.0",
+  "say": "In React 19+, ref is a normal prop on function components. Do not wrap new components in forwardRef."
+ },
+ {
+  "id": "default-props",
+  "files": "*.ts *.tsx *.js *.jsx",
+  "bad": "\\.defaultProps\\s*=",
+  "from": "19.0",
+  "say": "defaultProps on function components is removed in React 19. Use default parameter values instead."
+ }
+]

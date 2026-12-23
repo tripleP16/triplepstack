@@ -1,0 +1,34 @@
+[
+ {
+  "id": "public-secret",
+  "files": "*.ts *.tsx *.js *.jsx .env*",
+  "bad": "\\bNEXT_PUBLIC_\\w*(?:SECRET|PRIVATE|PASSWORD|TOKEN|API_?KEY)\\b",
+  "say": "NEXT_PUBLIC_ variables are shipped to the browser bundle. Keep secrets server-only without the NEXT_PUBLIC_ prefix."
+ },
+ {
+  "id": "sync-request-api",
+  "files": "*.ts *.tsx *.js *.jsx",
+  "bad": "^[ \\t]*(?:const|let|var)\\s+[^=\\n]+=\\s*(?:cookies|headers|draftMode)\\(\\)",
+  "from": "15.0",
+  "say": "In Next.js 15+, cookies(), headers(), and draftMode() are asynchronous. Await them."
+ },
+ {
+  "id": "redirect-in-try",
+  "files": "*.ts *.tsx *.js *.jsx",
+  "bad": "\\btry\\s*\\{[^}]{0,300}\\b(?:redirect|permanentRedirect|notFound)\\(",
+  "say": "redirect() and notFound() throw internal control-flow errors that try/catch will swallow. Call them outside try/catch."
+ },
+ {
+  "id": "raw-anchor-internal",
+  "files": "*.tsx *.jsx",
+  "bad": "<a\\s+[^>\\n]*\\bhref=[\"']/(?!api/)",
+  "unless": "\\bdownload\\b",
+  "say": "Internal <a> links force a full page reload. Use <Link> from next/link."
+ },
+ {
+  "id": "legacy-router-in-app",
+  "files": "app/*.ts app/*.tsx app/*.js app/*.jsx",
+  "bad": "\\bfrom\\s+['\"]next/router['\"]",
+  "say": "next/router is for the Pages Router. In app/, import navigation hooks from next/navigation."
+ }
+]

@@ -2,7 +2,7 @@
 
 Find what could go wrong before anything is decided. Read only, except a new failing test that reproduces a bug.
 
-Whenever your tool supports subagents, delegate exploration to fresh read-only subagents, each with a distinct question (in parallel on a large codebase, up to `max_parallel` in `flow settings`), so raw file dumps stay out of the main conversation. Write the repro yourself.
+For a small targeted area, read it directly. When exploration spans many files or independent areas and your tool supports subagents, delegate distinct questions to `triplepstack-explorer` (up to `max_parallel` in `flow settings`) so raw file dumps stay out of the main conversation; pass exact paths, the specific question, and the 10-line `file:line` return format, since subagents do not see prior chat history. Write the repro yourself.
 
 1. Read the request, the project's rules, the code it touches, the callers of that code, and its tests.
 2. Look for:

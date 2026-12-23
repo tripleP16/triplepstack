@@ -12,7 +12,11 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 - Dedicated `references/audit-guide.md` and automatic `.flow/proof.json` run summaries in `--mode audit` prompts so Audit checks goal completion and real proof rather than duplicating Review.
 - Round-2+ review prompts include previously rejected findings (as untrusted context to verify) to reduce review oscillation.
-- `flow doctor` (runtime, git, settings, and optional CLI check) and `flow summary` (session telemetry).
+- `flow doctor` (runtime, git, settings, and optional CLI check), `flow status` (session resumption with current stage, completed gates, open findings, and next stage file), and `flow summary` (session telemetry).
+- Context-scoped Q4 2026 subagents in `agents/`: read-only `triplepstack-reviewer` & `triplepstack-auditor` (`omitClaudeMd: true`, `effort: high`, `maxTurns: 15`), fast read-only `triplepstack-explorer` (`model: haiku`, `effort: low`, `maxTurns: 12`), and worktree-isolated `triplepstack-worker` (`isolation: worktree`, `effort: medium`, `maxTurns: 25`), with single-agent-first orchestration and zero persona/praise slop.
+- Four new version-aware stack flavors with 24 advisory checks (78 total across 11 stacks): **React** (`19.3.1`), **Next.js** (`16.5.2`), **Go** (`1.26`, detected from `go.mod`), and **FastAPI** (`0.168.4`).
+- Immutable `.flow/baseline.json` written by `flow start` to prevent silent downgrades of `kind`, `checks`, `risk`, `size`, `stages`, `base`, or `tickets` in `brief.json`.
+- AAIF `agentskills.io` `license: MIT` and `compatibility:` frontmatter on all three `SKILL.md` files and `<untrusted_goal>`/`<untrusted_diff>` XML delimiters in review/audit prompts.
 - Modularized `skills/triplepstack-flow/scripts/flow.py` into focused stdlib modules (`git_ops.py`, `tickets.py`, `review.py`, `gates.py`, `flow.py`).
 - Parallelized `tests/run.py`, added `ruff` lint and `--dry-run` evals to CI, expanded `evals/tasks/` to 8 multi-file/security/concurrency tasks, and added `--flow-mode full` to `evals/run_eval.py`.
 
@@ -22,7 +26,7 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - `export_snapshot()` strips repo-level agent instruction/config files (`.codex/`, `.claude/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) from external reviewer snapshots.
 - `validate_findings()` rejects `line < 1` and empty file paths, and `store_review()` warns when a finding cites a nonexistent file.
 - `gate_plan()` rejects missing/duplicate task IDs and circular `depends_on` graphs.
-- `gate_proof()` requires `exit == 0`, rejects no-op commands, and verifies `target` on `perf-before`/`perf-after` runs.
+- `gate_proof()` requires `exit == 0`, rejects shell-chained no-op commands (`|| true`, `; true`, `python3 -c 'pass'`, `node -e ""`), verifies `target` on `perf-before`/`perf-after` runs, and rejects mutation runs recorded before the current code's first passing test even when no earlier test ran.
 - `gate_fix()` rejects findings marked `fixed` before any code changed (`marked_tree == item["tree"]`), and `gate_pr()` flags post-review edits when `audit` is omitted.
 - `weakened_tests()` no longer treats any bare `for ... in` loop as a parameterized test refactor, and recognizes Go and Rust assertions.
 - `issues.py` parses `acli jira workitem create --json` as JSON before regex fallback (avoiding capturing keys mentioned in descriptions) and cleans up `issue.txt` in `finally`.

@@ -1,6 +1,8 @@
 ---
 name: triplepstack-flow
 description: Script-verified delivery flow from a request or a Jira, Linear or GitHub ticket to a proven, reviewed draft PR. Use when implementing a ticket, shipping a code change to a PR, fixing a bug test-first, planning a change, or reviewing a branch.
+license: MIT
+compatibility: Requires git and Python 3.9+ (optional gh, glab, claude, codex, or tracker MCP).
 metadata:
   version: "0.2.1"
 ---
@@ -9,16 +11,18 @@ metadata:
 
 Run the whole flow, one stage, or any mix the user asks for.
 
-Open a stage file only when you reach it, because everything you open stays in the conversation. Whenever your tool supports subagents, run heavy stages (**Explore**, parallel **Implement** tasks, **Review**, and **Audit**) in fresh isolated contexts so early noise does not rot later judgment.
+Open a stage file only when you reach it, because everything you open stays in the conversation. Default to a single session—multi-agent runs multiply token cost. Use subagents only where isolation pays off: fresh read-only verifiers (`triplepstack-reviewer` / `triplepstack-auditor`) for **Review** and **Audit**, `triplepstack-explorer` for broad multi-file **Explore** searches, and worktree-isolated `triplepstack-worker` agents for disjoint `parallel` **Implement** tasks.
 
 `flow` below means `python3 <this folder>/scripts/flow.py`, run inside the project.
 
 ## Start
 
-Run `flow start` exactly once per piece of work: it moves everything already in `.flow/` to `.flow/old/`, so anything written before it is set aside.
+If you are resuming work in a repository that may already have `.flow/brief.json` (for example after a break or context compaction), run `flow status` first to see the current stage, completed gates, open findings, and the next stage file—do **not** run `flow start` again.
+
+For a new piece of work, run `flow start` exactly once: it moves everything already in `.flow/` to `.flow/old/`, so anything written before it is set aside.
 
 1. If the request holds a Jira, Linear or GitHub ticket, as a key or a link, run `flow ticket '<key or link>'` and do the **Read** part of `stages/0-ticket.md`.
-2. Run `flow detect`, then `flow stack`. It prints the version-filtered advice for this project. Follow it in every stage, and prefer the project's native AST linters (`ruff`, `eslint`, `tsc`, `dart analyze`) as the primary static check. If no stack flavor matches, tell the user in one line and use the project's own commands.
+2. Run `flow detect`, then `flow stack`. It prints the version-filtered advice for this project. Follow it in every stage, and prefer the project's native AST linters (`ruff`, `eslint`, `tsc`, `go vet`, `dart analyze`) as the primary static check. If no stack flavor matches, tell the user in one line and use the project's own commands.
 3. Choose what to run from the user's words, and from the ticket if there is one:
 
 | The user says | Run |
@@ -42,7 +46,7 @@ If the user skips a stage, do as they say. If that leaves a risky change without
 
 `flow check <refine|plan|proof|fix|audit|pr>` ends the stage of that name, for the stages chosen in this run. A gate is passed when it prints READY. Otherwise fix the cause it names and run it again.
 
-Record proof only through `flow run`, and update review findings only through `flow mark <ID> <fixed|rejected|skipped> --note "<proof>"`. `.flow/proof.json` and `.flow/findings.json` are written by the script alone.
+Record proof only through `flow run`, and update review findings only through `flow mark <ID> <fixed|rejected|skipped> --note "<proof>"`. `.flow/proof.json`, `.flow/findings.json`, and `.flow/baseline.json` are written by the script alone; never downgrade `kind`, `checks`, `risk`, `size`, `stages`, or `tickets` in `brief.json` after `flow start`.
 
 ## Anti-rationalization
 

@@ -1,0 +1,48 @@
+[
+ {
+  "id": "default-http-client",
+  "files": "*.go",
+  "not_in": "*_test.go",
+  "bad": "\\bhttp\\.(?:Get|Post|PostForm|Head)\\(",
+  "say": "Uses http.DefaultClient with no timeout. Use an http.Client with Timeout and http.NewRequestWithContext."
+ },
+ {
+  "id": "sql-string",
+  "files": "*.go",
+  "bad": "\\.(?:Query|QueryRow|Exec)(?:Context)?\\([^)\\n]*(?:fmt\\.Sprintf\\(|\"[^\"\\n]*\"\\s*\\+)",
+  "say": "Builds SQL from strings. Pass values as query placeholder arguments."
+ },
+ {
+  "id": "defer-in-loop",
+  "files": "*.go",
+  "bad": "^[ \\t]*for\\b[^\\n]*\\{[ \\t]*(?:\\n[ \\t]+[^\\n]*){0,8}\\n[ \\t]+defer\\s+",
+  "say": "defer runs when the function returns, not at the end of each loop iteration. Close explicitly or extract a helper."
+ },
+ {
+  "id": "context-todo",
+  "files": "*.go",
+  "not_in": "*_test.go",
+  "bad": "\\bcontext\\.TODO\\(\\)",
+  "say": "Placeholder context left in production code. Accept and propagate ctx context.Context."
+ },
+ {
+  "id": "time-after-in-loop",
+  "files": "*.go",
+  "before": "1.23",
+  "bad": "^[ \\t]*for\\b[^\\n]*\\{[ \\t]*(?:\\n[ \\t]+[^\\n]*){0,8}\\n[ \\t]+case\\s+<-\\s*time\\.After\\(",
+  "say": "Before Go 1.23, time.After inside a loop leaks timers until they fire. Use time.NewTimer and Stop()."
+ },
+ {
+  "id": "ioutil-deprecated",
+  "files": "*.go",
+  "from": "1.16",
+  "bad": "[\"']io/ioutil[\"']",
+  "say": "io/ioutil is deprecated since Go 1.16. Use io and os instead."
+ },
+ {
+  "id": "errorf-no-wrap",
+  "files": "*.go",
+  "bad": "\\bfmt\\.Errorf\\([^)\\n]*%[sv]\\b[^)\\n]*,\\s*err\\b",
+  "say": "Formatting err with %v or %s breaks errors.Is and errors.As. Use %w to wrap errors."
+ }
+]

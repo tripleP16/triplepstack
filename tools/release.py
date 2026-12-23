@@ -20,6 +20,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ("triplepstack-flow", "triplepstack-greenfield", "triplepstack-migration")
 SKILL_PAGES = [ROOT / "skills" / name / "SKILL.md" for name in SKILLS]
+READONLY_AGENTS = ("triplepstack-reviewer", "triplepstack-auditor", "triplepstack-explorer")
+WORKER_AGENTS = ("triplepstack-worker",)
+AGENTS = READONLY_AGENTS + WORKER_AGENTS
+DISPLAY_NAMES = {"nextjs": "Next.js"}
 FLOW_SKILL = ROOT / "skills/triplepstack-flow"
 CHANGES, README, LICENSE = ROOT / "CHANGELOG.md", ROOT / "README.md", ROOT / "LICENSE"
 FIELD = re.compile(r'^(  version: ")([^"]+)(")$', re.M)
@@ -59,12 +63,37 @@ def problems(tag=""):
     version, found = current(), []
     if not NUMBER.fullmatch(version):
         found.append(f"'{version}' is not a version such as 1.4.0")
+    for page in SKILL_PAGES:
+        head = re.match(r"---\n(.*?)\n---", page.read_text(encoding="utf-8"), re.S)
+        fm = head.group(1) if head else ""
+        for field in ("license:", "compatibility:"):
+            if field not in fm:
+                found.append(f"{page.relative_to(ROOT)} frontmatter is missing '{field}'")
     for page in SKILL_PAGES[1:]:
         other = page_version(page)
         if other != version:
             found.append(f"{page.relative_to(ROOT)} says {other}, expected {version}")
     if not LICENSE.exists():
         found.append("LICENSE file is missing")
+    for legacy in ("install.sh", "scripts/install.sh"):
+        if (ROOT / legacy).exists():
+            found.append(f"legacy installer '{legacy}' should not exist (install is npx-only)")
+    for agent in AGENTS:
+        apath = ROOT / "agents" / f"{agent}.md"
+        if not apath.is_file():
+            found.append(f"agents/{agent}.md is missing")
+        else:
+            atext = apath.read_text(encoding="utf-8")
+            head = re.match(r"---\n(.*?)\n---", atext, re.S)
+            if not head:
+                found.append(f"agents/{agent}.md is missing YAML frontmatter")
+            else:
+                required = ("name:", "description:", "tools:", "effort:", "maxTurns:") + (
+                    ("disallowedTools:",) if agent in READONLY_AGENTS else ("isolation: worktree",)
+                )
+                for field in required:
+                    if field not in head.group(1):
+                        found.append(f"agents/{agent}.md frontmatter is missing '{field}'")
     for rel in SYNCED_FILES:
         a = ROOT / "skills/triplepstack-greenfield" / rel
         b = ROOT / "skills/triplepstack-migration" / rel
@@ -83,15 +112,16 @@ def problems(tag=""):
             continue
         checked = re.search(r"^checked: (\S+)$", page.read_text(encoding="utf-8"), re.M).group(1)
         rules_file = page.with_suffix(".json")
+        label = DISPLAY_NAMES.get(page.stem, page.stem)
         if rules_file.exists():
             try:
                 count = len(json.loads(rules_file.read_text(encoding="utf-8")))
             except json.JSONDecodeError as error:
                 found.append(f"{rules_file.relative_to(ROOT)} is not valid JSON: {error}")
                 continue
-            if not re.search(rf"^\| {page.stem} \| {re.escape(checked)} \| {count} \|", readme, re.M | re.I):
+            if not re.search(rf"^\| {re.escape(label)} \| {re.escape(checked)} \| {count} \|", readme, re.M | re.I):
                 found.append(f"README.md does not say that the advice for {page.stem} was checked up to {checked} with {count} checks")
-        elif not re.search(rf"^\| {page.stem} \| {re.escape(checked)} \|", readme, re.M | re.I):
+        elif not re.search(rf"^\| {re.escape(label)} \| {re.escape(checked)} \|", readme, re.M | re.I):
             found.append(f"README.md does not say that the advice for {page.stem} was checked up to {checked}")
     return found
 
@@ -136,9 +166,12 @@ def cmd_package(args):
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
         if LICENSE.exists():
             package.write(LICENSE, LICENSE.name)
-        for path in sorted((ROOT / "skills").rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store":
-                package.write(path, path.relative_to(ROOT).as_posix())
+        for folder in (ROOT / "skills", ROOT / "agents"):
+            if not folder.exists():
+                continue
+            for path in sorted(folder.rglob("*")):
+                if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store":
+                    package.write(path, path.relative_to(ROOT).as_posix())
     print(out.relative_to(ROOT))
 
 
