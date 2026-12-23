@@ -1,0 +1,5 @@
+interface:
+  display_name: "triplepstack-migration"
+  short_description: "Reverse-engineer an old project into code-quoted rules, findings, and migration specs"
+policy:
+  allow_implicit_invocation: true

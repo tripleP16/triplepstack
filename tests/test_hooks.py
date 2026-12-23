@@ -1,0 +1,68 @@
+"""Tests for hooks/guard.py PreToolUse tamper and remote-mutation guard."""
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+GUARD = Path(__file__).resolve().parent.parent / "hooks/guard.py"
+
+
+def check_hook(event, extra_env=None):
+    env = {**os.environ, **(extra_env or {})}
+    done = subprocess.run([sys.executable, "-B", str(GUARD)], input=json.dumps(event), capture_output=True, text=True, env=env)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
+
+
+class GuardHook(unittest.TestCase):
+    def test_denies_direct_writes_to_proof_and_findings(self):
+        for tool in ("Write", "Edit", "MultiEdit"):
+            for path in (".flow/proof.json", "/tmp/repo/.flow/findings.json"):
+                res = check_hook({"tool_name": tool, "tool_input": {"file_path": path}})
+                self.assertIsNotNone(res)
+                self.assertEqual(res["permissionDecision"], "deny")
+
+    def test_allows_normal_writes_including_brief_and_plan(self):
+        for path in (".flow/brief.json", ".flow/plan.json", ".flow/pr.md", "src/app.py"):
+            self.assertIsNone(check_hook({"tool_name": "Write", "tool_input": {"file_path": path}}))
+
+    def test_denies_bash_writes_to_protected_state(self):
+        for cmd in (
+            "echo '[]' > .flow/proof.json",
+            "cat x >> /repo/.flow/findings.json",
+            "sed -i 's/open/fixed/' .flow/findings.json",
+            "python3 -c \"open('.flow/proof.json','w').write('[]')\"",
+        ):
+            res = check_hook({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            self.assertIsNotNone(res, cmd)
+            self.assertEqual(res["permissionDecision"], "deny", cmd)
+
+    def test_allows_flow_cli_commands(self):
+        for cmd in (
+            "python3 skills/triplepstack-flow/scripts/flow.py run --kind test -- pytest",
+            "python3 skills/triplepstack-flow/scripts/flow.py mark F1 fixed --note 'fixed'",
+            "python3 skills/triplepstack-flow/scripts/flow.py check proof",
+            "git status",
+        ):
+            self.assertIsNone(check_hook({"tool_name": "Bash", "tool_input": {"command": cmd}}), cmd)
+
+    def test_asks_confirmation_for_remote_side_effects(self):
+        for cmd in (
+            "git push origin work",
+            "git -C repo push -u origin feat",
+            "gh pr create --draft --title hi",
+            "glab mr create --draft",
+            "python3 skills/triplepstack-greenfield/scripts/green.py export --to github --where a/b --go 123abc",
+            "python3 skills/triplepstack-migration/scripts/mig.py export --to jira --where ABC --go 999fff",
+        ):
+            res = check_hook({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            self.assertIsNotNone(res, cmd)
+            self.assertEqual(res["permissionDecision"], "ask", cmd)
+            # Explicit override env var permits execution after confirmation.
+            self.assertIsNone(check_hook({"tool_name": "Bash", "tool_input": {"command": cmd}}, {"TRIPLEPSTACK_ALLOW_REMOTE": "1"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

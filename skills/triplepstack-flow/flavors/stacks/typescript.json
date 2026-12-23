@@ -1,0 +1,36 @@
+[
+ {
+  "id": "any",
+  "files": "*.ts *.tsx *.mts *.cts *.vue",
+  "not_in": "*.test.* *.spec.* test/* tests/* __tests__/* e2e/* *.d.ts",
+  "bad": "\\bas any\\b|\\bas unknown as\\b|:\\s*any\\b(?!\\w)|<any>",
+  "skip_strings": true,
+  "say": "Turns type checking off. Fix the type, or use unknown and narrow it."
+ },
+ {
+  "id": "ts-ignore",
+  "files": "*.ts *.tsx *.mts *.cts *.vue",
+  "bad": "@ts-(?:ignore|nocheck)\\b",
+  "say": "Hides every error here, also future ones. Fix it, or use @ts-expect-error with the reason."
+ },
+ {
+  "id": "async-foreach",
+  "files": "*.ts *.tsx *.mts *.cts *.vue *.js *.jsx *.mjs",
+  "bad": "\\.forEach\\(\\s*async\\b",
+  "say": "Nobody waits for it and its errors are lost. Use for...of with await, or Promise.all."
+ },
+ {
+  "id": "empty-catch",
+  "files": "*.ts *.tsx *.mts *.cts *.vue *.js *.jsx *.mjs",
+  "not_in": "*.test.* *.spec.* test/* tests/* __tests__/* e2e/* *.d.ts",
+  "bad": "\\bcatch\\s*(?:\\([^)]*\\))?\\s*\\{\\s*\\}|\\.catch\\(\\s*\\(\\w*\\)\\s*=>\\s*(?:\\{\\s*\\}|null|undefined)\\s*\\)",
+  "say": "The error disappears. Handle it, or let it through."
+ },
+ {
+  "id": "old-option",
+  "files": "tsconfig*.json",
+  "bad": "\\\"baseUrl\\\"\\s*:|\\\"moduleResolution\\\"\\s*:\\s*\\\"(?i:node|node10|classic)\\\"|\\\"target\\\"\\s*:\\s*\\\"(?i:es3|es5)\\\"|\\\"ignoreDeprecations\\\"\\s*:",
+  "say": "Deprecated in TypeScript 6 and an error in 7. Remove it, or use bundler, nodenext or a newer target.",
+  "from": "6.0"
+ }
+]

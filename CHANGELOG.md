@@ -1,8 +1,41 @@
 # Changelog
 
-All changes that matter to someone who uses this skill. Versions follow [Semantic Versioning](https://semver.org). What that means for a skill is in the [README](README.md#versions).
+All changes that matter to someone who uses these skills. Versions follow [Semantic Versioning](https://semver.org). What that means for a skill is in the [README](README.md#versions).
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-23
+
+Modular v0.2 refactor: composable `agentskills.io` skills, hardened enforcement gates and hooks, fresh-context subagent isolation, empirical eval harness, and MIT license.
+
+### Changed (Breaking)
+
+- Split the monolithic `skills/triplepstack` skill into three self-contained, auto-discoverable skills:
+  - `skills/triplepstack-flow` (delivery workflow, stages 0–9, stacks, reviews)
+  - `skills/triplepstack-greenfield` (product interview, flows, user stories, tracker export)
+  - `skills/triplepstack-migration` (legacy codebase reverse-engineering, code-quoted specs, tracker export)
+- Enabled implicit skill discovery (`allow_implicit_invocation: true`) and removed the Claude-only `awk` mutation in `install.sh`.
+- Changed default `could_share` from `0.6` to `0.0` (optional nitpicks no longer force late-stage churn by default).
+- Changed default `antipatterns` from `must_fix` to `tell` (native AST linters are primary; regex spots are advisory unless opted in).
+- Made fresh-context subagent review (`flow record-review`) the zero-extra-CLI default for Review and Audit, with cross-provider CLI review (`claude`, `codex`, `gemini`) as an opt-in upgrade.
+
+### Added
+
+- `hooks/guard.py` and `hooks/hooks.json` (`PreToolUse` harness hook) blocking direct agent writes to `.flow/proof.json` and `.flow/findings.json`, and requiring confirmation on `git push`, `gh pr create`, `glab mr create`, and `export --go`.
+- `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` for standard plugin installation.
+- `flow mark <ID> <fixed|rejected|skipped> --note "..."` and `flow record-review` CLI subcommands.
+- `evals/` empirical evaluation harness (`--dry-run`, `--live-review <provider>`, and baseline vs. `triplepstack-flow` A/B runner with hidden verification tests).
+- MIT License (`LICENSE`).
+
+### Fixed
+
+- Isolated external CLI reviews via `git archive` snapshots (removing the `.git` worktree link back to the real repo) and excluded unignored `.env`/key/cert files from `snapshot_tree()`.
+- Hardened `gate_proof()`: rejects no-op check commands (`true`, `:`, `echo`), requires mutation runs to use the same test command and not be stale from earlier code, flags tautological dummy assertions (`assert True`), and allows parameterized test refactors (`@pytest.mark.parametrize`, `test.each`, `subTest`).
+- Hardened `gate_fix()`: verifies code actually changed after a finding is marked `fixed` and requires a follow-up review round after fixing `blocker`/`hard` findings.
+- Fixed live reviewer CLI flags and JSON extraction (`--mcp-config` for Claude, dropped `--skip-trust` for Gemini, balanced JSON decoder instead of naive brace slicing).
+- Fixed `stack.py` and stack JSON rules: dedented `<script setup>` blocks in `.vue` files, scoped Django `lost-update` `select_for_update` check to surrounding lines instead of the whole file, masked block comments and strings where appropriate.
+- Fixed `mig.py` `check_flow()` to respect `scope` and `also` from `map.json`.
+- Fixed `flow.py` settings validation to validate string values in `models` and version strings in `versions`, and avoided `shell=True` in `cmd_run()` when no shell metacharacters are present.
 
 ## [0.1.0] - 2026-12-23
 
@@ -30,5 +63,6 @@ The first public version. It was called `prod-flow` before.
 - Live reviews by the three providers, opening a real pull request, and creating real tickets in Jira and Linear.
 - The Dart and Flutter advice comes from the official docs and source code. No Dart or Flutter tool was run.
 
-[Unreleased]: https://github.com/tripleP16/triplepstack/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/tripleP16/triplepstack/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/tripleP16/triplepstack/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tripleP16/triplepstack/releases/tag/v0.1.0

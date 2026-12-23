@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SKILL = Path(__file__).resolve().parent.parent / "skills/triplepstack"
+SKILL = Path(__file__).resolve().parent.parent / "skills/triplepstack-flow"
 FLOW = str(SKILL / "scripts/flow.py")
 TOPICS = ("goal", "done-when", "out-of-scope", "edge-cases", "data-contracts", "reuse", "tests")
 
@@ -62,11 +62,18 @@ class Base(unittest.TestCase):
         b.update(k)
         self.js("brief.json", b)
 
-    def broke(self, result="false"):
-        p = self.r / "broken.tmp"
-        p.write_text("x")
-        self.flow("run", "--kind", "mutation", "--keep-going", "--", result)
-        p.unlink()
+    def broke(self, result=None):
+        p = self.r / "cart.py"
+        orig = p.read_text()
+        p.write_text(orig.replace("sum(", "1 + sum(") if result is None else orig)
+        if result is not None:
+            tmp = self.r / "broken.tmp"
+            tmp.write_text("x")
+            self.flow("run", "--kind", "mutation", "--keep-going", "--", result)
+            tmp.unlink()
+        else:
+            self.flow("run", "--kind", "mutation", "--keep-going", "--", sys.executable, "-m", "unittest", "discover", "-s", "tests")
+        p.write_text(orig)
 
     def ok(self, gate):
         r = self.flow("check", gate)
@@ -133,12 +140,25 @@ class Proof(Base):
         self.no("proof", "did not notice")
         self.broke("nope")
         self.no("proof", "not tested yet")
+        self.broke("false")
+        self.no("proof", "different command")
+        self.broke()
+        self.ok("proof")
+        # Stale mutation from earlier code must not satisfy a newer code change.
+        (self.r / "cart.py").write_text("def total(items):\n    return sum(i['price'] for i in items) + 0\n")
+        self.runtests()
+        self.no("proof", "stale from earlier code")
         self.broke()
         self.ok("proof")
         self.brief(size="small")
         self.ok("proof")
         self.broke("true")
         self.no("proof", "did not notice")
+
+    def test_noop_check_rejected(self):
+        self.brief(checks=["test"])
+        self.flow("run", "--kind", "test", "--", "true")
+        self.no("proof", "no-op command")
 
     def test_same_second_edit_is_seen(self):
         self.brief()
@@ -222,6 +242,21 @@ class Proof(Base):
         p.write_text(orig.replace("        self.assertEqual(total([]), 0)\n", "        pass\n"))
         Base.runtests(self)
         self.no("proof", "fewer assertions")
+        # Tautological dummy assertions are caught.
+        p.write_text(orig.replace("        self.assertEqual(total([]), 0)\n", "        assert True\n"))
+        Base.runtests(self)
+        self.no("proof", "tautological dummy assertion")
+        # Parameterized/table-driven test refactors are allowed without false-positive assertion-count failure.
+        p.write_text(
+            "import sys, unittest\nsys.path.insert(0, '.')\nfrom cart import total\n"
+            "class T(unittest.TestCase):\n    def test_cases(self):\n"
+            "        for items, want in (([{'price': 2, 'qty': 1}], 2), ([], 0)):\n"
+            "            with self.subTest(want=want):\n"
+            "                self.assertEqual(total(items), want)\n"
+        )
+        Base.runtests(self)
+        self.broke()
+        self.ok("proof")
         p.write_text(orig.replace("    def test_empty", "    @unittest.skip('x')\n    def test_empty"))
         Base.runtests(self)
         self.no("proof", "skipped or isolated")
@@ -244,7 +279,6 @@ class Proof(Base):
         self.no("proof", "never small")
 
     def test_performance(self):
-        self.broke()
         self.brief(performance={"metric": "ms", "target": 1})
         Base.runtests(self)
         self.no("proof", "missing")
@@ -252,6 +286,7 @@ class Proof(Base):
         (self.r / "a.py").write_text("1\n")
         self.flow("run", "--kind", "perf-after", "--", "true")
         Base.runtests(self)
+        self.broke()
         self.no("proof", "--value")
         self.flow("run", "--kind", "perf-after", "--value", "5", "--", "true")
         self.ok("proof")
@@ -310,7 +345,7 @@ class Plan(Base):
 FAKE = """#!{py}
 import json, os, sys, pathlib
 text = sys.stdin.read()
-pathlib.Path({seen!r}).write_text(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), stdin=text, env=os.path.exists(".env"), new=os.path.exists("new.py"))))
+pathlib.Path({seen!r}).write_text(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), stdin=text, env=os.path.exists(".env") or os.path.exists(".env.local") or os.path.exists("secret.pem"), git=os.path.exists(".git"), new=os.path.exists("new.py"))))
 pathlib.Path("cart.py").write_text("HACKED")
 f = {{"findings": [{{"severity": s, "file": "cart.py", "line": 1, "claim": "c", "evidence": "e", "fix": "f"}} for s in {sev!r}]}}
 name = {name!r}
@@ -334,6 +369,8 @@ class Review(Base):
         self.brief()
         (self.r / "new.py").write_text("SECRETLESS = 1\n")
         (self.r / ".env").write_text("TOKEN=abc123\n")
+        (self.r / ".env.local").write_text("UNIGNORED_SECRET=xyz789\n")
+        (self.r / "secret.pem").write_text("PRIVATE_KEY_DATA\n")
         before = (self.r / "cart.py").read_text()
         for n, name in enumerate(("codex", "gemini", "claude"), 1):
             env = self.fake(name)
@@ -341,14 +378,54 @@ class Review(Base):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             seen = json.loads(Path(self.seen).read_text())
             self.assertNotEqual(os.path.realpath(seen["cwd"]), os.path.realpath(self.r))
-            self.assertFalse(seen["env"], "ignored secrets must not reach the reviewer")
+            self.assertFalse(seen["env"], "ignored and unignored secrets must not reach the reviewer")
+            self.assertFalse(seen["git"], "review snapshot must not contain a .git link back to the real repo")
             self.assertNotIn("abc123", seen["stdin"])
+            self.assertNotIn("xyz789", seen["stdin"])
+            self.assertNotIn("PRIVATE_KEY_DATA", seen["stdin"])
             self.assertTrue(seen["new"])
             self.assertIn("SECRETLESS", seen["stdin"])
             self.assertEqual(len(self.get("findings.json")["findings"]), n)
+            if name == "gemini":
+                self.assertNotIn("--skip-trust", seen["argv"])
+            if name == "claude":
+                self.assertIn("--mcp-config", seen["argv"])
         self.assertEqual((self.r / "cart.py").read_text(), before)
         self.assertEqual(sh("git worktree list", self.r).stdout.count("\n"), 1)
         self.assertEqual(sh("git log --oneline --all", self.r).stdout.count("\n"), 1)
+
+    def test_gemini_prose_with_extra_braces_parses(self):
+        self.brief()
+        (self.r / "new.py").write_text("1\n")
+        body = (
+            f"#!{sys.executable}\n"
+            "import json\n"
+            'payload = {"findings": [{"severity": "soft", "file": "new.py", "line": 1, "claim": "c", "evidence": "e", "fix": "f"}]}\n'
+            'print(json.dumps({"response": "Review note {ignored}:\\n```json\\n" + json.dumps(payload) + "\\n```\\nTrailing {braces} ok."}))\n'
+        )
+        r = self.flow("review", "gemini", env=self.fake("gemini", body=body))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.get("findings.json")["findings"]), 1)
+
+    def test_record_review_and_mark_enforce_code_change_and_rereview(self):
+        self.brief()
+        (self.r / "new.py").write_text("x = 1\n")
+        payload = json.dumps({"findings": [{"severity": "hard", "file": "new.py", "line": 1, "claim": "bad", "evidence": "x=1", "fix": "x=2"}]})
+        p = self.r / ".flow/sub.json"
+        (self.r / ".flow").mkdir(exist_ok=True)
+        p.write_text(payload)
+        r = self.flow("record-review", "--reviewer", "subagent", "--mode", "review", "--file", str(p))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.flow("mark", "F1", "fixed", "--note", "changed to 2").returncode, 0)
+        # No code changed yet -> must fail gate_fix!
+        self.no("fix", "no code changed since it was reported")
+        # Edit code -> still needs follow-up review round for hard finding!
+        (self.r / "new.py").write_text("x = 2\n")
+        self.no("fix", "without a follow-up review round")
+        # Record clean follow-up review -> now passes!
+        p.write_text('{"findings": []}')
+        self.assertEqual(self.flow("record-review", "--reviewer", "subagent", "--mode", "review", "--file", str(p)).returncode, 0)
+        self.ok("fix")
 
     def test_bad_replies_are_not_clean(self):
         self.brief()
@@ -393,6 +470,14 @@ class Fix(Base):
     def test_could_share(self):
         d = ("could", "fixed", "p")
         k = ("could", "skipped", "why")
+        # Default could_share is 0.0: optional nitpicks can all be skipped with reasons.
+        self.f(k, k)
+        self.ok("fix")
+        self.f(("could", "open", ""))
+        self.no("fix", "no decision")
+        # Opting into could_share=0.6 enforces 60%.
+        (self.r / ".triplepstack").mkdir(exist_ok=True)
+        (self.r / ".triplepstack/settings.json").write_text('{"could_share": 0.6}')
         self.f(d, d, k, k, k)
         self.no("fix", "at least 3")
         self.f(d, d, d, k, k)
@@ -401,8 +486,6 @@ class Fix(Base):
         self.no("fix", "at least 1")
         self.f(d, k)
         self.no("fix", "at least 2")
-        self.f(("could", "open", ""))
-        self.no("fix", "no decision")
 
     def test_rounds(self):
         self.js("findings.json", {"reviews": [{"mode": "review", "tree": t, "reviewer": "x"} for t in "abc"], "findings": []})

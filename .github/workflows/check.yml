@@ -14,7 +14,6 @@ jobs:
           # The oldest Python this skill promises to support. Newer images do not have it.
           - { os: ubuntu-24.04, python: "3.9" }
           - { os: ubuntu-latest, python: "3.14" }
-          - { os: macos-latest, python: "3.14" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

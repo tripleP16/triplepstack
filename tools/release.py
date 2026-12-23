@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Everything about versions, so that no step is forgotten.
+"""Everything about versions, consistency checks, and packaging.
 
-  check [v0.2.0]   the version, the changelog and the README agree, and also the tag if you give one
-  new 0.2.0        runs the tests, sets the version, dates the changelog, commits and tags
+  check [v0.2.0]   versions, manifests, shared files, license, changelog and README agree
+  new 0.3.0        runs the tests, sets versions across all skills/manifests, dates changelog, commits and tags
   package          writes dist/triplepstack.skill
   notes            prints the changelog of the current version
 
-Standard library only. The version is written in one place: skills/triplepstack/SKILL.md.
+Standard library only.
 """
 import argparse
 import datetime
+import json
 import re
 import subprocess
 import sys
@@ -17,10 +18,15 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILL = ROOT / "skills/triplepstack"
-PAGE, CHANGES, README = SKILL / "SKILL.md", ROOT / "CHANGELOG.md", ROOT / "README.md"
+SKILLS = ("triplepstack-flow", "triplepstack-greenfield", "triplepstack-migration")
+SKILL_PAGES = [ROOT / "skills" / name / "SKILL.md" for name in SKILLS]
+FLOW_SKILL = ROOT / "skills/triplepstack-flow"
+PLUGIN_JSON = ROOT / ".claude-plugin/plugin.json"
+MARKETPLACE_JSON = ROOT / ".claude-plugin/marketplace.json"
+CHANGES, README, LICENSE = ROOT / "CHANGELOG.md", ROOT / "README.md", ROOT / "LICENSE"
 FIELD = re.compile(r'^(  version: ")([^"]+)(")$', re.M)
 NUMBER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+SYNCED_FILES = ("scripts/issues.py", "export/github.md", "export/jira.md", "export/linear.md")
 
 
 def die(message):
@@ -34,11 +40,15 @@ def git(*args):
     return done.stdout.strip()
 
 
-def current():
-    found = FIELD.findall(PAGE.read_text(encoding="utf-8"))
+def page_version(page):
+    found = FIELD.findall(page.read_text(encoding="utf-8"))
     if len(found) != 1:
-        die("SKILL.md must have one version")
+        die(f"{page.relative_to(ROOT)} must have one version")
     return found[0][1]
+
+
+def current():
+    return page_version(SKILL_PAGES[0])
 
 
 def section(name):
@@ -51,6 +61,25 @@ def problems(tag=""):
     version, found = current(), []
     if not NUMBER.fullmatch(version):
         found.append(f"'{version}' is not a version such as 1.4.0")
+    for page in SKILL_PAGES[1:]:
+        other = page_version(page)
+        if other != version:
+            found.append(f"{page.relative_to(ROOT)} says {other}, expected {version}")
+    if PLUGIN_JSON.exists():
+        pv = json.loads(PLUGIN_JSON.read_text(encoding="utf-8")).get("version")
+        if pv != version:
+            found.append(f".claude-plugin/plugin.json says {pv}, expected {version}")
+    if MARKETPLACE_JSON.exists():
+        for p in json.loads(MARKETPLACE_JSON.read_text(encoding="utf-8")).get("plugins", []):
+            if p.get("version") != version:
+                found.append(f".claude-plugin/marketplace.json says {p.get('version')}, expected {version}")
+    if not LICENSE.exists():
+        found.append("LICENSE file is missing")
+    for rel in SYNCED_FILES:
+        a = ROOT / "skills/triplepstack-greenfield" / rel
+        b = ROOT / "skills/triplepstack-migration" / rel
+        if not a.exists() or not b.exists() or a.read_bytes() != b.read_bytes():
+            found.append(f"shared file '{rel}' differs between triplepstack-greenfield and triplepstack-migration")
     if tag and tag != f"v{version}":
         found.append(f"the tag is {tag}, but SKILL.md says {version}")
     if not section(version):
@@ -59,7 +88,7 @@ def problems(tag=""):
     if first and first.group(1) != version:
         found.append(f"the newest version in CHANGELOG.md is {first.group(1)}, but SKILL.md says {version}")
     readme = README.read_text(encoding="utf-8")
-    for page in sorted((SKILL / "flavors/stacks").glob("*.md")):
+    for page in sorted((FLOW_SKILL / "flavors/stacks").glob("*.md")):
         if page.stem == "TEMPLATE":
             continue
         checked = re.search(r"^checked: (\S+)$", page.read_text(encoding="utf-8"), re.M).group(1)
@@ -72,6 +101,18 @@ def cmd_check(args):
     found = problems(args.tag)
     print("\n".join(f"- {p}" for p in found) if found else f"version {current()} is consistent")
     sys.exit(bool(found))
+
+
+def update_json_version(path, new):
+    if not path.exists():
+        return
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if "version" in data:
+        data["version"] = new
+    for plugin in data.get("plugins", []):
+        if "version" in plugin:
+            plugin["version"] = new
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def cmd_new(args):
@@ -88,7 +129,10 @@ def cmd_new(args):
         die("write what changed under [Unreleased] in CHANGELOG.md first")
     if subprocess.run([sys.executable, str(ROOT / "tests/run.py")], cwd=ROOT).returncode:
         die("the tests fail, so nothing was changed")
-    PAGE.write_text(FIELD.sub(rf"\g<1>{new}\g<3>", PAGE.read_text(encoding="utf-8")), encoding="utf-8")
+    for page in SKILL_PAGES:
+        page.write_text(FIELD.sub(rf"\g<1>{new}\g<3>", page.read_text(encoding="utf-8")), encoding="utf-8")
+    update_json_version(PLUGIN_JSON, new)
+    update_json_version(MARKETPLACE_JSON, new)
     changes = CHANGES.read_text(encoding="utf-8")
     CHANGES.write_text(changes.replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1), encoding="utf-8")
     found = problems(f"v{new}")
@@ -104,10 +148,16 @@ def cmd_new(args):
 def cmd_package(args):
     out = ROOT / "dist/triplepstack.skill"
     out.parent.mkdir(exist_ok=True)
+    roots = [ROOT / "skills", ROOT / "hooks", ROOT / ".claude-plugin"]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-        for path in sorted(SKILL.rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store":
-                package.write(path, path.relative_to(SKILL.parent).as_posix())
+        if LICENSE.exists():
+            package.write(LICENSE, "LICENSE")
+        for folder in roots:
+            if not folder.exists():
+                continue
+            for path in sorted(folder.rglob("*")):
+                if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store":
+                    package.write(path, path.relative_to(ROOT).as_posix())
     print(out.relative_to(ROOT))
 
 

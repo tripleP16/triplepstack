@@ -1,0 +1,5 @@
+interface:
+  display_name: "triplepstack-flow"
+  short_description: "Script-verified engineering flow from request or ticket to proven, reviewed PR"
+policy:
+  allow_implicit_invocation: true

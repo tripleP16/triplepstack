@@ -1,0 +1,5 @@
+interface:
+  display_name: "triplepstack-greenfield"
+  short_description: "Interview to turn a product idea into confirmed flows, user stories, and tracker issues"
+policy:
+  allow_implicit_invocation: true

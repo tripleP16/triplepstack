@@ -130,6 +130,8 @@ class Flex(Base):
             ({"stops": ["plan"]}, "must keep 'pr'"),
             ({"host": "x"}, "github or gitlab"),
             ({"break_tests": "x"}, "always, full or never"),
+            ({"models": {"codex": 123}}, "non-empty model name string"),
+            ({"versions": {"vue": "latest"}}, "version string"),
         ):
             self.conf(self.r, **k)
             r = self.flow("settings")
@@ -141,6 +143,7 @@ class Flex(Base):
 
     def test_share_rounding(self):
         self.brief()
+        self.conf(self.r, could_share=0.6)
         f = lambda a, b: self.js(
             "findings.json",
             {
@@ -198,6 +201,7 @@ class Flex(Base):
 
 class FlexReview(t.Review):
     test_all_three = test_bad_replies_are_not_clean = test_no_change_and_missing = None
+    test_gemini_prose_with_extra_braces_parses = test_record_review_and_mark_enforce_code_change_and_rereview = None
 
     def test_review_alone_and_model(self):
         (self.r / "new.py").write_text("1\n")

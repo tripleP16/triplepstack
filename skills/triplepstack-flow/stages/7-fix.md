@@ -1,0 +1,13 @@
+# 7 Fix
+
+1. Fix every **blocker, hard, medium** and **soft** finding (or whatever `must_fix` lists in `flow settings`).
+2. **Could** findings are optional by default (`could_share: 0.0` in `flow settings`). Fix only those that clearly help without adding scope creep or churn; mark the rest `skipped` with a brief reason. If the project sets a higher `could_share`, meet it or ask the user instead of making weak edits.
+3. Fix the cause, in the smallest way. A fix that grows into new work goes back to the user.
+4. Record every decision through the CLI (never edit `.flow/findings.json` directly):
+   `flow mark <ID> <fixed|rejected|skipped> --note "<how it was proven>"`
+5. Run stage 5 again if it is part of this run.
+6. If you fixed a `blocker` or `hard` finding, run one more review round on the changed code (fresh subagent via `flow record-review`, or the external provider that found it via `flow review <name>`).
+
+Two review rounds are the limit, because repeated AI edits start adding new problems. If serious findings remain after the second, stop and show the user.
+
+Run `flow check fix`.

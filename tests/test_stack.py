@@ -105,8 +105,29 @@ class Spots(unittest.TestCase):
 
     def test_comments_and_tests(self):
         self.assertEqual(self.hits("typescript", None, "src/a.ts", "// const a = b as any"), set())
+        self.assertEqual(self.hits("typescript", None, "src/a.ts", 'const msg = "status: any value"'), set())
+        self.assertEqual(self.hits("typescript", None, "src/a.ts", "/*\n let x: any = 1\n*/"), set())
         self.assertEqual(self.hits("typescript", None, "src/a.test.ts", "const a = b as any"), set())
         self.assertEqual(self.hits("python", None, "a.py", "# except:"), set())
+
+    def test_indented_vue_script_and_scoped_django_lock(self):
+        vue_code = (
+            "<script setup lang=\"ts\">\n"
+            "  const a = await $fetch('/api/a')\n"
+            "  const w = window.innerWidth\n"
+            "  async function onClick() {\n"
+            "    await $fetch('/api/click')\n"
+            "  }\n"
+            "</script>\n"
+        )
+        hits = self.hits("nuxt", "4.7", "app/pages/a.vue", vue_code)
+        self.assertIn("nuxt/raw-fetch", hits)
+        self.assertIn("nuxt/browser-only", hits)
+        # Django lost-update must still fire when select_for_update is far away in another view.
+        far = "def safe():\n    Order.objects.select_for_update().get(pk=1)\n" + ("\n" * 40) + "def unsafe(o):\n    o.count += 1\n    o.save()\n"
+        self.assertIn("django/lost-update", self.hits("django", "6.1", "views.py", far))
+        near = "def safe():\n    o = Order.objects.select_for_update().get(pk=1)\n    o.count += 1\n    o.save()\n"
+        self.assertNotIn("django/lost-update", self.hits("django", "6.1", "views.py", near))
 
 
 class Versions(Flex):
@@ -288,6 +309,12 @@ class Versions(Flex):
         self.brief(size="small")
         self.runtests()
         self.assertIn("src/New.vue:2 vue/v-html", self.flow("spots").stdout)
+        # Default antipatterns="tell" advises without blocking.
+        out = self.ok("proof")
+        self.assertIn("known antipatterns, so tell the user: src/New.vue:2 vue/v-html", out)
+        # Opting into antipatterns="must_fix" enforces fixing or documenting in allowed.
+        self.conf(self.r, antipatterns="must_fix")
+        self.runtests()
         out = self.no("proof", "src/New.vue:2 vue/v-html")
         self.assertNotIn("Old.vue", out, "code that did not change is left alone")
         self.assertIn('add "vue/v-html src/New.vue"', out)
@@ -297,12 +324,6 @@ class Versions(Flex):
         out = self.ok("proof")
         self.assertIn("kept on purpose, so tell the user: src/New.vue:2 vue/v-html (sanitized in clean())", out)
         self.assertIn("kept, sanitized", self.flow("spots").stdout)
-        self.brief(size="small")
-        self.conf(self.r, antipatterns="tell")
-        self.runtests()
-        self.broke()
-        out = self.ok("proof")
-        self.assertIn("known antipatterns, so tell the user: src/New.vue:2 vue/v-html", out)
         self.conf(self.r, antipatterns="no")
         self.assertEqual(self.flow("settings").returncode, 1)
 

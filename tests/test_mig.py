@@ -9,10 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from test_green import FAKE, ACLI, NEW, OLD
-from test_green import SKILL
 
+SKILL = Path(__file__).resolve().parent.parent / "skills/triplepstack-migration"
 MIG = str(SKILL / "scripts/mig.py")
-DOC = (SKILL / "migration/map.md").read_text()
+DOC = (SKILL / "map.md").read_text()
 MAP, F1 = [json.loads(x) for x in re.findall(r"```json\n(.*?)```", DOC, re.S)]
 T = ("inputs", "defaults", "permissions", "numbers", "time", "repeats", "errors", "effects", "outside", "data", "settings", "links")
 F1["looked"] = {t: F1["looked"].get(t, "nothing found") for t in T}
@@ -345,7 +345,7 @@ class Mig(unittest.TestCase):
 
     def test_wrong_shape(self):
         (self.d / ".migration/flows/F1.json").write_text('["x"]')
-        self.assertIn("shape of migration/map.md", self.run_("check").stderr)
+        self.assertIn("shape of map.md", self.run_("check").stderr)
         (self.d / ".migration/flows/F1.json").write_text("{")
         self.assertIn("not valid JSON", self.run_("check").stderr)
 
@@ -542,6 +542,16 @@ class Mig(unittest.TestCase):
         (self.d / "src").mkdir()
         self.assertIn("READY", self.run_("check", cwd=self.d / "src").stdout)
         self.assertFalse((self.d / "src/.migration").exists())
+
+    def test_flow_files_respects_scope(self):
+        m = copy.deepcopy(MAP)
+        m["scope"] = ["routes/*", "src/*"]
+        f = copy.deepcopy(F1)
+        f["files"] = ["routes/cart.js", "src/cart.js", "tools/*"]
+        self.map(m, F1=f)
+        r = self.run_("check", "F1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("matches nothing", r.stdout)
 
 
 if __name__ == "__main__":
