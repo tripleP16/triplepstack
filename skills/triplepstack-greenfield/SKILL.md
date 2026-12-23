@@ -2,7 +2,7 @@
 name: triplepstack-greenfield
 description: Interviews a user to turn a new product idea or rough notes into confirmed user flows, verifiable acceptance-criteria user stories, and idempotent Jira, Linear, or GitHub issues. Use when starting a greenfield project, running a product discovery interview, or drafting initial user stories.
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # triplepstack-greenfield: from an idea to the main user stories

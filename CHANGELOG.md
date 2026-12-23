@@ -4,6 +4,8 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
 ### Fixed
 
 - `flow review claude` starts the reviewer with `--setting-sources user`, so hooks or an `apiKeyHelper` in the reviewed project's `.claude/settings.json` no longer run as shell commands.

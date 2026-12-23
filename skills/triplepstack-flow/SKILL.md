@@ -2,7 +2,7 @@
 name: triplepstack-flow
 description: Runs a script-verified engineering workflow (explore, refine, plan, implement, proof, review, fix, audit, PR) from a request or Jira, Linear, or GitHub ticket. Use when shipping non-trivial code changes, fixing bugs with proof, or running structured branch reviews.
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # triplepstack-flow

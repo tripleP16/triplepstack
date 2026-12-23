@@ -2,7 +2,7 @@
 name: triplepstack-migration
 description: Reverse-engineers an existing or legacy codebase into code-quoted business rules, verified caveats, bugs, and security findings, and parity-testable migration specs with optional Jira, Linear, or GitHub export. Use when rewriting, auditing, or migrating an old project.
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # triplepstack-migration: from an old project to proven specs
