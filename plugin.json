@@ -1,7 +1,7 @@
 {
   "name": "triplepstack",
   "displayName": "triplepstack",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Script-verified engineering skills (delivery flow, greenfield discovery, legacy migration) with a PreToolUse tamper and remote-push guard.",
   "author": {
     "name": "tripleP16",

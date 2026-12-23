@@ -73,6 +73,27 @@ class Export:
         texts = [[i["id"], i["title"], self.source.text(data, i, {}, now, False)] for i in items]
         return hashlib.sha256(json.dumps([options, texts], sort_keys=True).encode()).hexdigest()[:6]
 
+    def say_visibility(self, now, visibility):
+        """Security findings never go to a public repository, whichever way the issues are created."""
+        public = visibility == "PUBLIC"
+        if public and now.get("security"):
+            self.die(f"{now['where']} is public: security findings cannot go there")
+        print(f"{now['where']} is {visibility.lower()}" + (f": anyone can read these {self.source.word}" if public else ""))
+
+    def look_at_connector_github(self, now):
+        """A connector creates the issues, but gh can still tell whether the repository is public."""
+        where = now["where"]
+        seen = call("gh", "repo", "view", where, "--json", "visibility", prog=self.source.prog) if shutil.which("gh") else None
+        if seen is None or seen.returncode:
+            why = "gh is not installed" if seen is None else seen.stderr.strip() or "gh could not open it"
+            if now.get("security"):
+                self.die(f"cannot check whether {where} is public ({why}), so security findings cannot go there. "
+                         "Sign in to gh with access to it, or leave out --with-security")
+            print(f"could not check whether {where} is public ({why}): tell the user that in a public repository "
+                  f"anyone can read these {self.source.word}")
+            return
+        self.say_visibility(now, json.loads(seen.stdout)["visibility"])
+
     def look_at_github(self, now, made, items):
         """Stops for the things that would make a mess: no access, issues turned off, titles that exist."""
         where, prog = now["where"], self.source.prog
@@ -82,10 +103,7 @@ class Export:
         repo = json.loads(seen.stdout)
         if not repo["hasIssuesEnabled"]:
             self.die(f"{where} has issues turned off")
-        public = repo["visibility"] == "PUBLIC"
-        if public and now.get("security"):
-            self.die(f"{where} is public: security findings cannot go there")
-        print(f"{where} is {repo['visibility'].lower()}" + (f": anyone can read these {self.source.word}" if public else ""))
+        self.say_visibility(now, repo["visibility"])
         listed = call("gh", "issue", "list", "--repo", where, "--state", "all", "--limit", "1000", "--json", "number,title", prog=prog)
         if listed.returncode:
             self.die(f"cannot list the issues in {where}: {listed.stderr.strip()}")
@@ -165,7 +183,11 @@ class Export:
         items = self.source.items(data, now)
         code = self.code(data, items, now)
         state["now"] = {**now, "code": code, "agreed": False}
-        twins = self.look_at_github(now, made, items) if args.to == "github" and by == "command" else ""
+        twins = ""
+        if args.to == "github" and by == "command":
+            twins = self.look_at_github(now, made, items)
+        elif args.to == "github":
+            self.look_at_connector_github(now)
         if args.go and args.go != code:
             self.die(f"this is not what the user agreed to: the {self.source.word}, the place or the options changed. Run it without --go and ask again")
         if twins:

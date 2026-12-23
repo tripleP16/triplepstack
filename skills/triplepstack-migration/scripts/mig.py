@@ -104,12 +104,28 @@ def evidence(root, item, quote=True):
     code = flat(str(item.get("code") or ""))
     if len(code) < 3:
         return "'code' must quote the old code"
+    if len(code) < 6 or len(re.findall(r"\w+|[^\w\s]+", code)) < 2:
+        return f"the quote '{code}' is too short to show anything: quote the whole statement the rule comes from"
     if SECRET.search(code):
         return "the quote seems to hold a password or key: quote a part without it"
-    if code in flat(" ".join(lines[max(line - 4, 0):line + 3 + str(item["code"]).count("\n")])):
+    if quoted_whole(code, flat(" ".join(lines[max(line - 4, 0):line + 3 + str(item["code"]).count("\n")]))):
         return ""
-    other = next((n for n, text in enumerate(lines, 1) if code in flat(text)), None)
+    other = next((n for n, text in enumerate(lines, 1) if quoted_whole(code, flat(text))), None)
     return f"'{code[:60]}' is not at {item['at']}" + (f", it is at line {other}" if other else " nor anywhere else in that file")
+
+
+def quoted_whole(code, text):
+    """Whether code appears in text without cutting a name in two: 'tal' inside 'total' is not a quote."""
+    word = lambda ch: ch.isalnum() or ch == "_"
+    start = text.find(code)
+    while start >= 0:
+        end = start + len(code)
+        cut_before = start > 0 and word(text[start - 1]) and word(code[0])
+        cut_after = end < len(text) and word(text[end]) and word(code[-1])
+        if not cut_before and not cut_after:
+            return True
+        start = text.find(code, start + 1)
+    return False
 
 
 def covers(pattern, path):
@@ -387,6 +403,14 @@ def ready_data():
     return data, build_order(moving_features(data))[0], notes
 
 
+MARK = "<!-- written by mig show, which replaces this file the next time it runs -->"
+
+
+def spec_name(flow):
+    slug = re.sub(r"[^\w]+", "-", flow["name"].lower()).strip("-")
+    return f"{flow['id']}-{slug}.md"
+
+
 def cmd_show(args):
     data, order, _ = ready_data()
     place = Path(args.out) if args.out else folder() / "specs"
@@ -394,15 +418,18 @@ def cmd_show(args):
     if not args.out:
         for old in place.glob("*.md"):
             old.unlink()
+    targets = ["index.md"] + [spec_name(flow) for flow in data["flows"]]
+    theirs = [n for n in targets if (place / n).exists() and not (place / n).read_text(encoding="utf-8", errors="replace").startswith(MARK)]
+    if theirs:
+        die(f"{', '.join(theirs)} in {place} was not written by mig show, so it stays. Choose another --out folder, or move the file")
     index = [f"# {data['name']}", "", f"**Why:** {data['why']}", "", f"**Moves to:** {data['new']}", "", f"**Switching over:** {data['switch']}", "",
              "**Must not break:**", "", *(f"- {k}" for k in data["must_keep"]), "", "## Flows", ""]
     for flow in data["flows"]:
-        slug = re.sub(r"[^\w]+", "-", flow["name"].lower()).strip("-")
-        file = f"{flow['id']}-{slug}.md"
+        file = spec_name(flow)
         mine = [f for f in order if f["flow"] == flow["id"]]
         text = [f"# {flow['id']}. {flow['name']}", "", flow_text(data, flow)]
         text += [part for f in mine for part in (f"# {f['id']}. {f['title']}", "", feature_text(data, f, {}))]
-        write(place / file, "\n".join(text))
+        write(place / file, MARK + "\n\n" + "\n".join(text))
         found = data["found"][flow["id"]].get("findings", [])
         count = {k: sum(i["kind"] == k for i in found) for k in ("caveat", "bug", "security")}
         index.append(f"- [{flow['id']}. {flow['name']}]({file}): {many(len(mine), 'feature')}, " + ", ".join(many(count[k], k) for k in count))
@@ -410,7 +437,7 @@ def cmd_show(args):
     index += ["", "## Entries that do not move", "", *skipped] if skipped else []
     ignored = [f"- {i['files']}: {i['why']}" for i in data.get("ignored", [])]
     index += ["", "## Files nobody studied, on purpose", "", *ignored] if ignored else []
-    write(place / "index.md", "\n".join(index) + "\n")
+    write(place / "index.md", MARK + "\n\n" + "\n".join(index) + "\n")
     print("\n".join(line for line in index if line.startswith("- [")).replace("- [", "- ").replace("](", " ("))
     print("build order:")
     listing(data, order, {})

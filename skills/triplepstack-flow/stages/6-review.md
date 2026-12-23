@@ -6,6 +6,8 @@ Fresh context beats self-review. Reviewers only report and never edit the reposi
 
 `flow record-review --reviewer subagent --mode review --file <json>` (or via stdin).
 
+The script cannot see whether a review handed in this way really ran, so `flow check pr` lists them. Tell the user which reviews you recorded yourself.
+
 **Optional cross-provider review:** if `flow settings` names `review` tools—or another CLI (`claude`, `codex`) is installed and the project allows sending diffs to it—run `flow review <name>` for each. It exports an isolated snapshot (no `.git` link, no `.env`/secret files) and records the findings automatically. Ask first if project rules restrict external providers.
 
 1. If a reviewer is missing or fails, say so and fall back to a fresh subagent session. A failed review is not a clean review.

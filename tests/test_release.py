@@ -26,6 +26,11 @@ class Copy(unittest.TestCase):
         self.repo = Path(self.tmp.name) / "repo"
         shutil.copytree(REPO, self.repo, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
         (self.repo / "tests/run.py").write_text("import sys; sys.exit(0)\n")
+        # The tests write their own unreleased notes, so the copy starts without the real ones.
+        log = self.repo / "CHANGELOG.md"
+        text = log.read_text()
+        start = text.index("## [Unreleased]\n") + len("## [Unreleased]\n")
+        log.write_text(text[:start] + "\n" + text[text.index("\n## [", start) + 1:])
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "t")
         self.git("config", "user.email", "t@example.com")

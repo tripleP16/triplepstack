@@ -9,6 +9,6 @@
 - Parent and "blocked by" links need gh 2.94 or newer. With an older one, the text still names them.
 - `--label <name>` must exist already.
 - Not signed in: ask the user to run `gh auth login`.
-- No `gh`, but a GitHub connector: add `--by connector` and follow what it prints.
+- No `gh`, but a GitHub connector: add `--by connector` and follow what it prints. The script still asks gh whether the repository is public when it can, and refuses `--with-security` when it cannot tell.
 - Only `green`: `--parent <number>` puts them all under one issue.
 - Only `mig`: `--flat` leaves out the parent issues. Security findings stay out of the text. `--with-security` adds them, only in a private repository and only if the user asks.
