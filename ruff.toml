@@ -1,8 +1,6 @@
 # Lint and format for the skill scripts, tools, evals and tests. Run: ruff check . && ruff format --check .
 target-version = "py39"  # the oldest Python the scripts support
 line-length = 160
-# The eval fixture repos and skill-eval projects hold planted bugs on purpose.
-extend-exclude = ["evals/repos", "evals/skills"]
 
 [lint]
 select = ["E", "W", "F", "B", "UP", "S", "SIM", "PERF", "PIE", "RUF100"]

@@ -165,7 +165,7 @@ python3 <skills-dir>/triplepstack-flow/scripts/flow.py version
 
 ## Testing & Empirical Evals
 
-Run unit tests (264 tests across 10 suites), release consistency checks, and polyglot eval dry-runs (5 multi-file repos + 10 smoke fixtures + 39 trigger cases):
+Run unit tests (265 tests across 10 suites), release consistency checks, and the eval dry run (39 routing cases, both held-out sets and 35 gate attacks):
 
 ```sh
 python3 tools/release.py check
@@ -173,33 +173,20 @@ python3 tests/run.py
 python3 evals/run_eval.py --dry-run
 ```
 
-Run live reviewer smoke checks, distractor-hardened trigger evals, and paired baseline vs. `triplepstack-flow` A/B benchmarks on realistic multi-file Python & TypeScript 7 repos (see [`evals/README.md`](evals/README.md) and [`evals/BENCHMARK.md`](evals/BENCHMARK.md)):
+Run the live reviewer smoke test, routing evals against 12 look-alike distractor skills, real skill activation in headless Claude Code, and the scripted gate attacks (see [`evals/README.md`](evals/README.md)). The repository keeps no recorded benchmark results; each run writes its report where `--out` points.
 
 ```sh
 python3 evals/run_eval.py --live-review claude
-python3 evals/run_eval.py --trigger-eval --provider claude --model sonnet --out evals/results-triggers.json
-python3 evals/run_eval.py --activation-eval --model sonnet --trials 3 --out evals/results-activation.json
-python3 evals/run_eval.py --activation-eval --cases heldout --tools full --out evals/results-activation-heldout.json
-python3 evals/run_eval.py --trigger-eval --provider agy --out evals/results-triggers-agy.json
-python3 evals/run_eval.py --gate-attacks --out evals/results-attacks.json   # no API calls; also part of --dry-run
-python3 evals/run_eval.py --provider claude --suite repos --flow-mode full --model sonnet --task all --out evals/results-ab.json
+python3 evals/run_eval.py --trigger-eval --provider claude --model sonnet --out results-triggers.json
+python3 evals/run_eval.py --activation-eval --cases heldout2 --tools full --model sonnet --trials 3 --out results-activation.json
+python3 evals/run_eval.py --gate-attacks   # no API calls; also part of --dry-run
 ```
 
-**Recorded results (`claude` 2.1.356 / `sonnet`; raw files in `evals/` where linked):**
-- `claude plugin validate --strict --profile directory .`: passes with nothing to report (3 skills, 4 subagents, 1 `PreToolUse` hook, icon, declared network hosts); the marketplace manifest validates too. CI runs the same command.
-- `--live-review claude` (2026-12-23): passed, 4/4 planted findings found. Its output was not saved, so there is no raw file for it; rerun it to check.
-- `--activation-eval` (2026-12-24, 3 trials): real Claude Code invoked the right skill, or none, in **117/117** runs of the 39 prompts, with this plugin, a plugin of the 12 look-alike skills and 20 other skills loaded; no prompt changed answer between trials; $2.31 in all ([`results-activation.json`](evals/results-activation.json)).
-- `--activation-eval --cases heldout --tools full` (2026-12-24, 1 trial): **16/18** held-out prompts, written as a user would type them without the descriptions' wording, with the coding tools in view next to `Skill`; 0 false triggers on the 6 that should load no skill. The 2 misses are boundary cases: a review-only request went to one of the machine's own review skills, and a plan-only request started reading code without loading a skill. The descriptions were not changed after this run; $0.89 ([`results-activation-heldout.json`](evals/results-activation-heldout.json)). The descriptions then changed to answer those two misses, so that set is now a development set.
-- `--activation-eval --cases heldout2 --tools full` (2026-12-24, 2 trials, after the description change): **40/40** on a new set of 20 held-out prompts (an Azure Boards link, an incident, an advisory, two review-only and two plan-only requests, 7 that should load nothing), 0 false triggers, $1.52 ([`results-activation-heldout2.json`](evals/results-activation-heldout2.json)).
-- `--trigger-eval` (2026-12-24, 1 trial): 39/39 prompts routed right from the descriptions alone against the 12 distractors, 0 false triggers on negatives ([`results-triggers.json`](evals/results-triggers.json)). The same 39/39 with Antigravity (`--provider agy`, its default model, plan mode) ([`results-triggers-agy.json`](evals/results-triggers-agy.json)).
-- `--skill-eval greenfield,migration` (2026-12-24, 2 trials): the migration skill named all 9 planted rules, bugs and security problems of a legacy shop, and the greenfield skill all 6 must-have flows of napkin notes with no out-of-scope story, in every run; each stopped only where a person must confirm ([`results-skills.json`](evals/results-skills.json), transcripts in `evals/logs/skills/`).
-- `--gate-attacks`: 35/35 scripted shortcuts refused, each for its own reason (no-op or masked test command, zero tests, forged or deleted proof, stale proof, relaxed settings, downgraded brief, silent restart, a break in a test file, a weakened test, a fabricated or stale review, a PR without its review, an inline or settings-overriding test command, a repro or break run with another command, a `flow mutate` told to run another command, a disabled test body, state copied into a checkout flow never started in, an edit after the review, an audit citing a note or an image already on main, a commit that differs from the proof (`flow verify`), a base branch moved onto the work, a `flow mutate --max` below the setting, a configured check left out at start, inline code behind clustered flags (`python -Bc`), an assertion renamed away, an empty screenshot, a stand-in reviewer CLI on PATH, an e2e run that only greps, hand-typed performance numbers, and a PR of a commit `flow verify` never ran on), while honest work reaches READY ([`results-attacks.json`](evals/results-attacks.json)).
-- `--suite repos --flow-mode full` (2026-12-23, 1 trial, run on the 0.2.1 gates, before the 0.3.0 changes), 5 multi-file Python and TypeScript repos ([`results-ab.json`](evals/results-ab.json)): **both arms pass 5/5 hidden tests**, so these tasks show no pass-rate gain. The flow arm reached `flow check proof` READY on 5/5 and `audit` READY on 4/5, with no weakened tests, at 4.1× the cost, 6.7× the tokens and 4.0× the time of the baseline. Its value is the recorded proof and review trail, not a higher pass rate on tasks a strong model already solves.
+`claude plugin validate --strict --profile directory .` passes with nothing to report (3 skills, 4 subagents, 1 `PreToolUse` hook, icon, declared network hosts), and so does the marketplace manifest. CI runs the same command.
 
 ## Not tested live yet
 
-- Codex CLI evals of any kind: the harness supports Codex for routing, review and A/B, but Codex is not installed on the machine that ran these evals.
-- A multi-trial A/B on the 0.3.0 gates with the `structured` and `flow-unprompted` arms and symptom prompts: the harness is ready (`--arms`, `--prompt-style symptom`), but a full run costs about $25 of model use and has not been recorded.
+- Codex CLI evals: the harness supports Codex for routing and review, but they have not been run.
 - Opening real PRs, `flow pr-feedback` against a real PR, and creating real Jira, Linear, GitLab or Azure Boards issues.
 - The Bitbucket and Azure DevOps guides and the GitLab and Azure Boards exports are tested against stand-ins for their tools, not real servers.
 - `flow perf`, `flow review all` and the worker `--branch` merge are tested in the suite with stand-in reviewers and benchmarks, not on a real project.
