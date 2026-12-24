@@ -1,7 +1,5 @@
 import json
-import os
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,12 +11,14 @@ sys.dont_write_bytecode = True
 import stack as st
 from examples import EXAMPLES as EX
 import test_flow as t
-from test_flex import Flex
+from test_flex import FlexBase
 from test_flow import sh
 
 F = SKILL / "flavors/stacks"
 NAMES = ("typescript", "react", "nextjs", "vue", "nuxt", "python", "django", "fastapi", "go", "dart", "flutter")
-S = {n: json.loads((F / f"{n}.json").read_text()) for n in NAMES}
+# Flavors that load on a matching file, with no package version to read.
+MATCH_ONLY = ("rust", "jvm", "dotnet", "rails", "sql-migrations", "docker", "terraform", "kubernetes")
+S = {n: json.loads((F / f"{n}.json").read_text()) for n in NAMES + MATCH_ONLY}
 
 
 class Spots(unittest.TestCase):
@@ -126,7 +126,7 @@ class Spots(unittest.TestCase):
 
     def test_indented_vue_script_and_scoped_django_lock(self):
         vue_code = (
-            "<script setup lang=\"ts\">\n"
+            '<script setup lang="ts">\n'
             "  const a = await $fetch('/api/a')\n"
             "  const w = window.innerWidth\n"
             "  async function onClick() {\n"
@@ -144,7 +144,7 @@ class Spots(unittest.TestCase):
         self.assertNotIn("django/lost-update", self.hits("django", "6.1", "views.py", near))
 
 
-class Versions(Flex):
+class Versions(FlexBase):
     def put(self, **files):
         for n, x in files.items():
             p = self.r / n
@@ -199,9 +199,7 @@ class Versions(Flex):
         out = self.only(
             {
                 "package.json": {"dependencies": {"nuxt": "^4.1.0"}, "devDependencies": {"typescript": "~5.9.2"}},
-                "package-lock.json": json.dumps(
-                    {"packages": {"node_modules/nuxt": {"version": "4.7.1"}, "node_modules/vue": {"version": "3.5.48"}}}, indent=2
-                ),
+                "package-lock.json": json.dumps({"packages": {"node_modules/nuxt": {"version": "4.7.1"}, "node_modules/vue": {"version": "3.5.48"}}}, indent=2),
             }
         )
         self.assertIn("nuxt 4.7.1", out)
@@ -276,9 +274,7 @@ class Versions(Flex):
         self.assertIn("flutter (version unknown)", self.only({"pubspec.yaml": Y.replace("^3.9.0", "any")}))
         self.assertIn(
             "flutter 3.35.0 (pubspec.lock, lowest allowed)",
-            self.only(
-                {"pubspec.yaml": Y, "pubspec.lock": 'packages:\n  a:\n    version: "9.9.9"\nsdks:\n  dart: ">=3.9.0 <4.0.0"\n  flutter: ">=3.35.0"\n'}
-            ),
+            self.only({"pubspec.yaml": Y, "pubspec.lock": 'packages:\n  a:\n    version: "9.9.9"\nsdks:\n  dart: ">=3.9.0 <4.0.0"\n  flutter: ">=3.35.0"\n'}),
         )
         self.assertIn("flutter 3.50.4 (.fvmrc)", self.only({"pubspec.yaml": Y, ".fvmrc": '{"flutter": "3.50.4"}'}))
         self.assertIn("flutter 3.44.0", self.only({"pubspec.yaml": Y.replace("  sdk: ^3.9.0\n", "  sdk: ^3.9.0\n  flutter: '>=3.44.0'\n")}))
@@ -324,9 +320,7 @@ class Versions(Flex):
         out = self.only({"apps/a/package.json": {"dependencies": {"vue": "3.5.1"}}, "apps/b/package.json": {"dependencies": {"vue": "3.4.1"}}})
         self.assertIn("vue 3.4.1", out)
         self.assertIn("--version vue=3.5.1", self.flow("stack").stdout)
-        self.assertIn(
-            "vue 3.5.7", self.only({"package.json": {"dependencies": {"vue": "3.5.7"}}, "docs/old/package.json": {"dependencies": {"vue": "3.2.0"}}})
-        )
+        self.assertIn("vue 3.5.7", self.only({"package.json": {"dependencies": {"vue": "3.5.7"}}, "docs/old/package.json": {"dependencies": {"vue": "3.2.0"}}}))
 
     def test_no_stack(self):
         self.only({"a.txt": "x"})
@@ -359,7 +353,8 @@ class Versions(Flex):
         self.conf(self.r, antipatterns="must_fix")
         self.runtests()
         out = self.no("proof", "src/New.vue:2 vue/v-html")
-        self.assertNotIn("Old.vue", out, "code that did not change is left alone")
+        self.assertNotIn("Old.vue:1", out, "a line that did not change is left alone")
+        self.assertNotIn("vue/v-html src/Old.vue", out)
         self.assertIn('add "vue/v-html src/New.vue"', out)
         self.brief(size="small", allowed={"vue/v-html src/New.vue": " "})
         self.no("proof", "vue/v-html")
@@ -380,13 +375,57 @@ class Versions(Flex):
         self.assertNotIn("## From 3.5", x)
 
 
-for n in [n for n in dir(Flex) if n.startswith("test_") and n not in Versions.__dict__]:
-    setattr(Versions, n, None)
-
-
 class Pages(unittest.TestCase):
+    def test_match_only_flavors_load_on_their_files(self):
+        for n, file in (
+            ("rust", "Cargo.toml"),
+            ("jvm", "pom.xml"),
+            ("dotnet", "api/Api.csproj"),
+            ("rails", "config/application.rb"),
+            ("sql-migrations", "db/migrations/001.sql"),
+            ("docker", "Dockerfile"),
+            ("terraform", "infra/main.tf"),
+            ("kubernetes", "charts/app/Chart.yaml"),
+        ):
+            h = st.header(F / f"{n}.md")
+            self.assertTrue(h["checked"] and h["news"] and h["match"], n)
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / file
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("x\n")
+                self.assertTrue(st.Stack(Path(d), [file], F / f"{n}.md", None).used, n)
+                self.assertFalse(st.Stack(Path(d), ["README.md"], F / f"{n}.md", None).used, n)
+
+    def test_versions_of_rust_java_dotnet_and_rails(self):
+        cases = (
+            ("rust", {"Cargo.toml": '[package]\nname = "a"\nrust-version = "1.78"\n'}, "1.78"),
+            ("rust", {"Cargo.toml": "[package]\n", "rust-toolchain.toml": '[toolchain]\nchannel = "1.85.0"\n'}, "1.85.0"),
+            ("jvm", {"pom.xml": "<properties><maven.compiler.release>21</maven.compiler.release></properties>"}, "21"),
+            ("jvm", {"build.gradle.kts": "java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }"}, "17"),
+            ("jvm", {"build.gradle": "sourceCompatibility = '1.8'"}, "8"),
+            ("dotnet", {"api/Api.csproj": "<TargetFramework>net8.0</TargetFramework>"}, "8.0"),
+            ("dotnet", {"Lib.csproj": "<TargetFrameworks>netstandard2.0;net9.0;net10.0</TargetFrameworks>"}, "9.0"),
+            ("rails", {"Gemfile": "gem 'rails', '~> 7.1'\n", "Gemfile.lock": "GEM\n  specs:\n    rails (8.0.2)\n"}, "8.0.2"),
+            ("rails", {"Gemfile": 'gem "rails", "~> 7.1.0"\n'}, "7.1.0"),
+        )
+        for name, files, want in cases:
+            with tempfile.TemporaryDirectory() as d:
+                for rel, text in files.items():
+                    (Path(d) / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(d) / rel).write_text(text)
+                found = st.Stack(Path(d), sorted(files), F / f"{name}.md", None)
+                self.assertTrue(found.used, name)
+                self.assertEqual(found.version, want, f"{name} {files}")
+        # The sections for other versions are left out.
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "pom.xml").write_text("<java.version>21</java.version>")
+            advice = st.Stack(Path(d), ["pom.xml"], F / "jvm.md", None).advice()
+            self.assertIn("## From 21, before 24", advice)
+            self.assertNotIn("## Before 17", advice)
+            self.assertNotIn("## From 25", advice)
+
     def test_every_flavor_is_well_formed(self):
-        for n in NAMES:
+        for n in NAMES + ("rust", "jvm", "dotnet", "rails"):
             text = (F / f"{n}.md").read_text()
             h = st.header(F / f"{n}.md")
             self.assertTrue(h["version"] and h["checked"] and h["news"], n)

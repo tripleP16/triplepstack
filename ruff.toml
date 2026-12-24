@@ -1,0 +1,22 @@
+# Lint and format for the skill scripts, tools, evals and tests. Run: ruff check . && ruff format --check .
+target-version = "py39"  # the oldest Python the scripts support
+line-length = 160
+
+[lint]
+select = ["E", "W", "F", "B", "UP", "S", "SIM", "PERF", "PIE", "RUF100"]
+ignore = [
+  "E501",     # long lines are user-facing message strings
+  "E731",     # small lambdas assigned to names read fine here
+  "E741",     # short loop names
+  "S603",     # running git and the project's own checks is the point of these scripts
+  "S607",     # git, gh and glab are looked up on PATH on purpose
+  "SIM105",   # try/except/pass is clearer than contextlib.suppress for one line
+  "SIM108",   # ternaries are not always clearer
+  "PERF401",  # explicit loops kept where they read better
+  "PERF203",  # try in a loop is needed per item
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "S602", "E402", "B011", "UP031"]
+"evals/**" = ["S101", "S108", "E402"]
+"skills/*/scripts/*.py" = ["E402"]  # sys.dont_write_bytecode is set before local imports

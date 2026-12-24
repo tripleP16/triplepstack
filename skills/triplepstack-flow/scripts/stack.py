@@ -3,6 +3,7 @@
 Native AST linters (ruff, eslint, tsc, dart analyze) are primary; regex spots here are a supplementary layer.
 A stack flavor is <name>.md, with <name>.json beside it for the antipatterns. See flavors/stacks/TEMPLATE.md.
 """
+
 import fnmatch
 import json
 import re
@@ -15,9 +16,20 @@ NUMBER = r"(\d+\.\d+(?:\.\d+)?)"
 PYTHON_FILES = ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile", ".python-version", "manage.py")
 GENERATED = re.compile(r"\.(?:g|gr|freezed|mocks|gen|generated|pb|min)\.\w+$|__snapshots__/|_pb2\.py$")
 # The Dart version inside each Flutter release, from the DEPS file of flutter/flutter.
-FLUTTER_OF_DART = {"3.4": "3.22", "3.5": "3.24", "3.6": "3.27", "3.7": "3.29", "3.8": "3.32", "3.9": "3.35", "3.10": "3.38", "3.11": "3.41",
-                   "3.12": "3.44", "3.13": "3.47", "3.14": "3.50"}
-COMMENT = ("//", "#", "*", "/*", "<!--", "{#")
+FLUTTER_OF_DART = {
+    "3.4": "3.22",
+    "3.5": "3.24",
+    "3.6": "3.27",
+    "3.7": "3.29",
+    "3.8": "3.32",
+    "3.9": "3.35",
+    "3.10": "3.38",
+    "3.11": "3.41",
+    "3.12": "3.44",
+    "3.13": "3.47",
+    "3.14": "3.50",
+}
+COMMENT = ("//", "#", "*", "/*", "<!--", "{#", "--")
 
 
 def parts(version):
@@ -27,7 +39,7 @@ def parts(version):
 def older(version, limit):
     """Whether a version comes before a limit such as 3.5, comparing only as many numbers as the limit has."""
     limit = parts(limit)
-    return parts(version)[:len(limit)] < limit
+    return parts(version)[: len(limit)] < limit
 
 
 def fits(version, since, before):
@@ -62,6 +74,7 @@ def depth(name):
 
 # --- versions: each returns [(version, where it was found, whether it is exact, how deep in the project)] ---
 
+
 def npm_versions(root, files, package, through):
     found = []
     for name in (f for f in files if Path(f).name == "package.json"):
@@ -87,11 +100,13 @@ def npm_version(root, folder, package):
                 ver = None
             if isinstance(ver, str) and ver.strip():
                 return ver.strip(), "node_modules", True
-        locks = (("package-lock.json", rf'"node_modules/{name}": \{{\s*"version": "{NUMBER}'),
-                 ("pnpm-lock.yaml", rf"^ +'?{name}'?:\n +specifier: [^\n]*\n +version: '?{NUMBER}|^ +'?/?{name}@{NUMBER}"),
-                 ("yarn.lock", rf'^"?{name}@[^\n]*:\n +version:? "?{NUMBER}'),
-                 ("bun.lock", rf'"{name}": \["{name}@{NUMBER}'),
-                 ("pnpm-workspace.yaml", rf"^ +'?{name}'?: ['\"]?[\^~]?{NUMBER}"))
+        locks = (
+            ("package-lock.json", rf'"node_modules/{name}": \{{\s*"version": "{NUMBER}'),
+            ("pnpm-lock.yaml", rf"^ +'?{name}'?:\n +specifier: [^\n]*\n +version: '?{NUMBER}|^ +'?/?{name}@{NUMBER}"),
+            ("yarn.lock", rf'^"?{name}@[^\n]*:\n +version:? "?{NUMBER}'),
+            ("bun.lock", rf'"{name}": \["{name}@{NUMBER}'),
+            ("pnpm-workspace.yaml", rf"^ +'?{name}'?: ['\"]?[\^~]?{NUMBER}"),
+        )
         for lock, pattern in locks:
             version = first(pattern, read(here / lock))
             if version:
@@ -130,9 +145,14 @@ def python_versions(root, files):
     if not any(Path(f).name in PYTHON_FILES or re.fullmatch(r"requirements.*\.txt", Path(f).name) for f in files):
         return []
     # The oldest version the project promises to support decides which syntax is allowed.
-    rules = (("pyproject.toml", r"requires-python\s*=\s*[\"']([^\"']+)|^python\s*=\s*[\"']([^\"']+)"), ("setup.cfg", r"python_requires\s*=\s*(.+)"),
-             ("setup.py", r"python_requires\s*=\s*[\"']([^\"']+)"), (".python-version", r"^(?:cpython-)?(\d+\.\d+.*)$"),
-             ("Pipfile", r"python_version\s*=\s*[\"']([^\"']+)"), ("Dockerfile", r"^FROM (?:\S+/)?python:(\S+)"))
+    rules = (
+        ("pyproject.toml", r"requires-python\s*=\s*[\"']([^\"']+)|^python\s*=\s*[\"']([^\"']+)"),
+        ("setup.cfg", r"python_requires\s*=\s*(.+)"),
+        ("setup.py", r"python_requires\s*=\s*[\"']([^\"']+)"),
+        (".python-version", r"^(?:cpython-)?(\d+\.\d+.*)$"),
+        ("Pipfile", r"python_version\s*=\s*[\"']([^\"']+)"),
+        ("Dockerfile", r"^FROM (?:\S+/)?python:(\S+)"),
+    )
     for base, pattern in rules:
         found = [(lowest(first(pattern, read(root / f)) or ""), f, False, depth(f)) for f in files if Path(f).name == base]
         found = [f for f in found if f[0]]
@@ -180,6 +200,73 @@ def go_versions(root, files):
     return found
 
 
+def _first_found(root, files, rules):
+    """For each project file a rule names, the first version its pattern finds: [(version, file, exact, depth)]."""
+    found = []
+    for path in files:
+        for base, pattern, exact in rules:
+            if fnmatch.fnmatch(Path(path).name, base):
+                ver = first(pattern, read(root / path)) or ""
+                if ver:
+                    found.append((ver, path, exact, depth(path)))
+                break
+    return found
+
+
+def rust_versions(root, files):
+    # rust-version is the oldest compiler a crate promises to build on, so newer syntax and std items are off limits;
+    # a pinned toolchain names the compiler in use when no crate says.
+    return _first_found(
+        root,
+        files,
+        (
+            ("Cargo.toml", r"^\s*rust-version\s*=\s*[\"']" + NUMBER, False),
+            ("rust-toolchain.toml", r"^\s*channel\s*=\s*[\"']" + NUMBER, True),
+            ("rust-toolchain", r"^\s*" + NUMBER + r"\s*$", True),
+        ),
+    )
+
+
+def java_versions(root, files):
+    # The release the compiler targets decides which language features and APIs the code may use.
+    whole = r"(\d+(?:\.\d+)?)"
+    return _first_found(
+        root,
+        files,
+        (
+            ("pom.xml", r"<maven\.compiler\.release>\s*" + whole + r"|<java\.version>\s*" + whole + r"|<maven\.compiler\.source>\s*(?:1\.)?" + whole, True),
+            (
+                "build.gradle*",
+                r"JavaLanguageVersion\.of\(\s*" + whole + r"|JavaVersion\.VERSION_(?:1_)?(\d+)|(?:source|target)Compatibility\s*=\s*['\"]?(?:1\.)?" + whole,
+                True,
+            ),
+            (".java-version", r"^\s*(?:1\.)?" + whole, True),
+            (".sdkmanrc", r"^\s*java\s*=\s*" + whole, True),
+        ),
+    )
+
+
+def dotnet_versions(root, files):
+    # The target framework (net8.0) decides the runtime APIs and the default C# version.
+    return _first_found(
+        root,
+        files,
+        (
+            # the first netN.N listed: a library that targets several must compile for each
+            ("*.csproj", r"<TargetFrameworks?>[^<]*?\bnet(\d+\.\d+)", True),
+            ("Directory.Build.props", r"<TargetFrameworks?>[^<]*?\bnet(\d+\.\d+)", True),
+            ("global.json", r'"version"\s*:\s*"(\d+\.\d+)', False),
+        ),
+    )
+
+
+def gem_versions(root, files, gem):
+    # Gemfile.lock names the version installed; the Gemfile only a range.
+    pattern = re.escape(gem)
+    locked = _first_found(root, files, (("Gemfile.lock", r"^    " + pattern + r" \(" + NUMBER + r"\)", True),))
+    return locked or _first_found(root, files, (("Gemfile", r"^\s*gem\s+['\"]" + pattern + r"['\"]\s*,\s*['\"][~>=<\s]*" + NUMBER, False),))
+
+
 def versions(root, files, source):
     kind, _, rest = source.partition(":")
     name, _, through = rest.partition(" through ")
@@ -187,10 +274,15 @@ def versions(root, files, source):
         return npm_versions(root, files, name, through.split())
     if kind == "pypi":
         return pypi_versions(root, files, name)
-    return {"python": python_versions, "dart": dart_versions, "flutter": flutter_versions, "go": go_versions}[kind](root, files)
+    if kind == "gem":
+        return gem_versions(root, files, name)
+    readers = {"python": python_versions, "dart": dart_versions, "flutter": flutter_versions, "go": go_versions}
+    readers.update(rust=rust_versions, java=java_versions, dotnet=dotnet_versions)
+    return readers[kind](root, files)
 
 
 # --- flavors ------------------------------------------------------------------
+
 
 def header(path):
     """The part between the first two --- lines: single values, and the list under 'match'."""
@@ -202,11 +294,16 @@ def header(path):
 
 
 def matches(root, files, rules):
+    """Whether a 'match' rule fits a project file. Paths are from the root, and fnmatch's '*' crosses folders on purpose:
+    '*.csproj' fits api/Api.csproj, 'Cargo.toml' fits only the root file, and '**/x' fits x at any depth."""
     for rule in rules:
         pattern, needle = rule[0], rule[1].strip("\"'") if len(rule) > 1 else None
         for name in files:
-            if (fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch("/" + name, "/" + pattern.replace("**/", "*/")) or fnmatch.fnmatch(name, pattern.replace("**/", ""))) \
-                    and (needle is None or needle in read(root / name)):
+            if (
+                fnmatch.fnmatch(name, pattern)
+                or fnmatch.fnmatch("/" + name, "/" + pattern.replace("**/", "*/"))
+                or fnmatch.fnmatch(name, pattern.replace("**/", ""))
+            ) and (needle is None or needle in read(root / name)):
                 return True
     return False
 
@@ -222,7 +319,9 @@ class Stack:
         self.root, self.files = root, files
         self.version = forced or (main[0] if main else "")
         self.others = [v for v in known if v != self.version] if not forced else []
-        self.where = "settings" if forced else next((f"{w}" + ("" if exact else ", lowest allowed") for v, w, exact, _ in self.found if v and v == self.version), "")
+        self.where = (
+            "settings" if forced else next((f"{w}" + ("" if exact else ", lowest allowed") for v, w, exact, _ in self.found if v and v == self.version), "")
+        )
 
     def title(self):
         return f"{self.name} {self.version or '(version unknown)'}" + (f" ({self.where})" if self.where else "")
@@ -240,7 +339,9 @@ class Stack:
         if not self.version:
             notes.append("The version is not written down in this project. Find it out first: some sections below do not apply to every version.")
         elif checked and parts(self.version)[:2] > parts(checked)[:2]:
-            notes.append(f"This project is newer than the advice, which was checked up to {checked}. Read what changed first: {self.head.get('news', 'the release notes')}")
+            notes.append(
+                f"This project is newer than the advice, which was checked up to {checked}. Read what changed first: {self.head.get('news', 'the release notes')}"
+            )
         if self.others:
             notes.append(f"Other parts of this project use {', '.join(self.others)}. For those, run flow stack --version {self.name}={self.others[-1]}")
         return "\n\n".join([f"{kept[0]}\n\nThis project: {self.title()}." + "".join(f"\n**{n}**" for n in notes), *kept[1:]])
@@ -273,34 +374,96 @@ def _blank_preserve_newlines(match):
     return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
 
 
+C_LIKE_SOURCE = {
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".dart",
+    ".vue",
+    ".svelte",
+    ".go",
+    ".rs",
+    ".java",
+    ".kt",
+    ".kts",
+    ".swift",
+    ".scala",
+    ".groovy",
+    ".cs",
+    ".c",
+    ".h",
+    ".cc",
+    ".cpp",
+    ".hpp",
+    ".m",
+    ".php",
+    ".proto",
+}
+HASH_SOURCE = {
+    ".py",
+    ".pyi",
+    ".rb",
+    ".rake",
+    ".ex",
+    ".exs",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".yml",
+    ".yaml",
+    ".tf",
+    ".tfvars",
+    ".hcl",
+    ".toml",
+    ".pl",
+    ".r",
+    ".cfg",
+    ".ini",
+    ".gemspec",
+}
+_C_LEXEME = r'("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`)|(/\*[\s\S]*?\*/|//[^\n]*)'
+_HASH_LEXEME = r'("""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')|(#[^\n]*)'
+_SQL_LEXEME = r"('(?:''|[^'])*'|\"(?:\"\"|[^\"])*\")|(/\*[\s\S]*?\*/|--[^\n]*)"
+
+
 def mask_comments(text, name, skip_strings=False):
-    """Blank block and inline comments (and optionally string literals) while preserving line numbers."""
-    suffix = Path(name).suffix.lower()
-    if suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".dart", ".vue", ".go"):
-        if suffix == ".vue":
+    """Blank block and inline comments (and optionally string literals) while preserving line numbers. One pass per
+    language, so a string holding '//', '#' or '--' never starts a comment."""
+    path = Path(name)
+    suffix, base = path.suffix.lower(), path.name.lower()
+    if suffix in C_LIKE_SOURCE:
+        if suffix in (".vue", ".svelte"):
             text = re.sub(r"<!--.*?-->", _blank_preserve_newlines, text, flags=re.S)
-        # Single pass so string literals containing '//' or '/*' do not trigger comment masking.
-        token = r'("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`)|(/\*[\s\S]*?\*/|//[^\n]*)'
-        text = re.sub(
-            token,
-            lambda m: (_blank_preserve_newlines(m) if skip_strings else m.group(0)) if m.group(1) else _blank_preserve_newlines(m),
-            text,
-        )
-    elif suffix == ".py":
-        token = r'("""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')|(#[^\n]*)'
-        text = re.sub(
-            token,
-            lambda m: (_blank_preserve_newlines(m) if skip_strings else m.group(0)) if m.group(1) else _blank_preserve_newlines(m),
-            text,
-        )
-    return text
+        lexeme = _C_LEXEME
+    elif (
+        suffix in HASH_SOURCE
+        or base in ("dockerfile", "containerfile", "makefile", "gemfile", "rakefile")
+        or base.startswith(("dockerfile.", "containerfile."))
+    ):
+        lexeme = _HASH_LEXEME
+    elif suffix == ".sql":
+        lexeme = _SQL_LEXEME
+    else:
+        return text
+    return re.sub(
+        lexeme,
+        lambda m: (_blank_preserve_newlines(m) if skip_strings else m.group(0)) if m.group(1) else _blank_preserve_newlines(m),
+        text,
+    )
 
 
 def dedent_vue_scripts(text):
     """Normalize common indentation inside <script ...> blocks in .vue files while preserving line numbers."""
+
     def repl(match):
         open_tag, body, close_tag = match.group(1), match.group(2), match.group(3)
         return open_tag + textwrap.dedent(body) + close_tag
+
     return re.sub(r"(<script\b[^>]*>\n)(.*?)([ \t]*</script>)", repl, text, flags=re.S | re.I)
 
 
@@ -333,7 +496,7 @@ def find_spots(stacks, root, added):
                         continue
                     if not in_comments and rows[start - 1].lstrip().startswith(COMMENT):
                         continue
-                    if spot.get("unless") and re.search(spot["unless"], scan_text[match.start():match.end() + 300]):
+                    if spot.get("unless") and re.search(spot["unless"], scan_text[match.start() : match.end() + 300]):
                         continue
                     if spot.get("unless_around"):
                         lo, hi = max(0, start - 26), min(len(scan_rows), end + 25)

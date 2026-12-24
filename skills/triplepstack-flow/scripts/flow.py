@@ -3,12 +3,12 @@
 
 Standard library only, Python 3.9+. State lives in <repo>/.flow, which is kept out of git.
 """
+
 import argparse
 import json
 import os
 import platform
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keeps the skill's folder clean
 
-from gates import GATES, cmd_check, is_noop_cmd, latest, setup_failure, weakened_tests
+from gates import GATES, cmd_check, is_noop_cmd, latest, weakened_tests
 from git_ops import (
     DEFAULTS,
     MODES,
@@ -28,6 +28,7 @@ from git_ops import (
     STAGES,
     TEST_FILE,
     TOOLS,
+    redact,
     VERSION_RE,
     cached_tree,
     changed_files,
@@ -39,7 +40,13 @@ from git_ops import (
     load,
     pick_stacks,
     repo_root,
+    GATE_SETTINGS,
+    add_history,
+    ignore_rules_hash,
+    load_kept_baseline,
     save,
+    save_baseline,
+    start_signing,
     settings,
     settings_files,
     snapshot_tree,
@@ -47,11 +54,28 @@ from git_ops import (
     state_dir,
     version,
 )
-from guard import install_agents, install_hooks
-from review import cmd_mark, cmd_prompt, cmd_record_review, cmd_review
+from installer import ADVISORY, install_agents, install_hooks
+from proofs import (
+    cmd_mutate,
+    cmd_perf,
+    cmd_repro,
+    cmd_verify,
+    detect_commands,
+    detect_scanner,
+    display_of,
+    execute,
+    locked_commands,
+    recover,
+    overridden_checks,
+    resolve_checks,
+    same_command,
+    setup_failure,
+    shows_failures,
+    shows_tests,
+    workspace_packages,
+)
+from review import cmd_mark, cmd_pr_feedback, cmd_prompt, cmd_record_review, cmd_review, review_spend
 from tickets import cmd_ticket, read_ticket
-
-SHELL_META = re.compile(r"[|&;><$`*?()\n]")
 
 __all__ = ["TEST_FILE", "NOISE_FILE", "changed_files", "weakened_tests"]
 
@@ -62,7 +86,7 @@ def cmd_detect(args):
     cfg = settings(root)
     host = cfg["host"] or detect_host(root)
     stacks = pick_stacks(root, cfg)
-    print("host flavor:", SKILL / f"flavors/hosts/{host}.md" if host else "unknown, ask the user: github or gitlab")
+    print("host flavor:", SKILL / f"flavors/hosts/{host}.md" if host else "unknown, ask the user: github, gitlab, bitbucket or azure")
     print(
         "stack:",
         ", ".join(s.title() + ("" if SKILL in s.path.parents else f" from {s.path}") for s in stacks) + ". Run flow stack for the advice"
@@ -70,6 +94,19 @@ def cmd_detect(args):
         else "none known. Use the project's own commands and tell the user no stack flavor is loaded",
     )
     print("reviewers installed:", ", ".join(c for c in TOOLS if shutil.which(c)) or "none")
+    commands = detect_commands(root)
+    print("check commands found:", ", ".join(f"{k}: {v}" for k, v in commands.items()) or "none; name them with --check <kind>='<command>'")
+    packages = workspace_packages(root)
+    if packages:
+        shown = ", ".join(packages[:12]) + (f" and {len(packages) - 12} more" if len(packages) > 12 else "")
+        print(f"workspace packages ({len(packages)}):", shown)
+    scanner = detect_scanner(root)
+    print(
+        "security scanner:",
+        f"{scanner} (add --check security for a risky change)"
+        if scanner
+        else "none found. For a risky change, say so, or name one with --check security='<command>'",
+    )
     print("current branch:", git("branch", "--show-current", cwd=root) or "detached")
     print("base branch:", detect_base(root, cfg) or "unknown, ask the user")
     changed = {k: v for k, v in cfg.items() if v != DEFAULTS[k]}
@@ -116,6 +153,9 @@ def cmd_doctor(args):
     print(f"python: {py_ver} ({'ok' if py_ok else 'requires 3.9+'})")
     git_path = shutil.which("git")
     print(f"git: {'ok' if git_path else 'missing'}")
+    if os.name == "nt":
+        # Check commands run under bash (Git Bash's, on PATH) when there is one; the suite is only run on macOS and Linux.
+        print(f"platform: native Windows, not tested: use WSL, or keep Git Bash's bash on PATH ({'found' if shutil.which('bash') else 'not found'})")
     in_repo = bool(git("rev-parse", "--show-toplevel", check=False)) if git_path else False
     if in_repo:
         root = repo_root()
@@ -123,7 +163,7 @@ def cmd_doctor(args):
         print(f"repo: {root} (settings valid)")
     else:
         print("repo: not inside a git repository")
-    for label, cmds in (("pr hosts", ("gh", "glab")), ("jira cli", ("acli",)), ("reviewers", TOOLS)):
+    for label, cmds in (("pr hosts", ("gh", "glab", "az")), ("jira cli", ("acli",)), ("reviewers", TOOLS)):
         found = [c for c in cmds if shutil.which(c)]
         print(f"{label}: {', '.join(found) if found else 'none installed'}")
     if not py_ok or not git_path:
@@ -157,6 +197,14 @@ def cmd_summary(args):
     rev_rounds = len({r["tree"] for r in reviews if r.get("mode") == "review"})
     aud_rounds = len({r["tree"] for r in reviews if r.get("mode") == "audit"})
     print(f"reviews: {rev_rounds} review round(s), {aud_rounds} audit round(s)")
+    timed = [r["usage"] for r in reviews if isinstance(r.get("usage"), dict) and (not r.get("combined") or r.get("mode") == "review")]
+    if timed:
+        tokens = sum(int(u.get("tokens") or 0) for u in timed)
+        print(
+            f"CLI review cost: {round(sum(float(u.get('seconds') or 0) for u in timed))}s, ${review_spend(root)} reported"
+            + (f", {tokens} tokens" if tokens else "")
+            + f" over {len(timed)} run(s)"
+        )
     if findings:
         by_status = {}
         for f in findings:
@@ -195,6 +243,8 @@ def cmd_install_agents(args):
         print(f"{action} {len(row['files'])} {row['target']} subagent(s) -> {row['dir']}")
         for path in row["files"]:
             print(f"  - {path}")
+        if row["target"] == "codex" and not args.uninstall:
+            print(f"  note: {ADVISORY}")
 
 
 WORKTREE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,48}$")
@@ -233,15 +283,39 @@ def cmd_worktree(args):
         return
     if args.action == "merge":
         if not args.name:
-            die("give a worktree name to merge")
-        path, branch = _worktree_paths(root, args.name)
-        if not git("rev-parse", "--verify", "--quiet", branch, cwd=root, check=False):
-            die(f"no worktree branch '{branch}'")
-        if path.is_dir() and git("status", "--porcelain", cwd=path, check=False):
-            die(f"worktree {path.relative_to(root)} has uncommitted changes; commit them inside the worktree before merging")
+            die("give a worktree name to merge (the plan.json task, for --branch)")
+        if args.branch:
+            # A worker the harness isolated in its own worktree: its branch goes through the same scope check.
+            branch = args.branch
+            if not git("rev-parse", "--verify", "--quiet", branch + "^{commit}", cwd=root, check=False):
+                die(f"no branch '{branch}'")
+            listing = git("worktree", "list", "--porcelain", cwd=root, check=False)
+            held = re.search(rf"^worktree (.+)\n(?:.+\n)*?branch refs/heads/{re.escape(branch)}$", listing, re.M)
+            path = Path(held.group(1)) if held else None
+            if _task_scope(root, args.task or args.name) is None:
+                die(f"no task '{args.task or args.name}' in .flow/plan.json, so the merge cannot be bounded to its files")
+        else:
+            path, branch = _worktree_paths(root, args.name)
+            if not git("rev-parse", "--verify", "--quiet", branch, cwd=root, check=False):
+                die(f"no worktree branch '{branch}'")
+        if path is not None and path.is_dir() and git("status", "--porcelain", cwd=path, check=False):
+            die(f"worktree {path} has uncommitted changes; commit them inside the worktree before merging")
+        scope = _task_scope(root, args.task or args.name)
+        if scope is not None:
+            fork = git("merge-base", "HEAD", branch, cwd=root)
+            touched = [p for p in git("diff", "--name-only", fork, branch, cwd=root).splitlines() if p]
+            outside = [p for p in touched if not any(p == f or p.startswith(f.rstrip("/") + "/") for f in scope)]
+            if outside and not args.allow_outside:
+                die(
+                    f"{branch} changed files outside task {args.task or args.name}'s files in plan.json: {', '.join(outside[:10])}. "
+                    "Check them, then add them to the task, or merge with --allow-outside after the user agrees"
+                )
         merged = subprocess.run(
             ["git", "merge", "--no-ff", "--no-edit", branch],
-            cwd=root, capture_output=True, text=True, errors="replace",
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
         )
         if merged.returncode:
             die(f"merge conflict merging {branch}: resolve conflicts or run 'git merge --abort'\n{merged.stdout}{merged.stderr}".strip())
@@ -263,14 +337,21 @@ def cmd_worktree(args):
             print(f"cleaned worktree {name}")
 
 
-_COMPOUND_SECRET = re.compile(
-    r"(?i)(?:pass(?:word|wd)?|secret|token|api[_-]?key|private[_-]?key)\s*[:=]\s*['\"]?[^\s'\"]{6,}"
-    r"|AKIA[0-9A-Z]{12,}|\b(?:sk|pk|rk)_live_\w+|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----"
-)
+def _task_scope(root, task_id):
+    """The files plan.json gives a task, or None when there is no plan or no task of that id."""
+    path = root / ".flow/plan.json"
+    if not path.is_file():
+        return None
+    try:
+        tasks = json.loads(path.read_text(encoding="utf-8")).get("tasks", [])
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    task = next((t for t in tasks if isinstance(t, dict) and str(t.get("id")) == str(task_id)), None)
+    return [str(f) for f in task.get("files", [])] if task else None
 
 
 def _scrub(text):
-    return _COMPOUND_SECRET.sub("[REDACTED]", str(text or ""))
+    return redact(str(text or ""))
 
 
 def cmd_compound(args):
@@ -283,10 +364,7 @@ def cmd_compound(args):
     goal = _scrub(brief.get("goal") or "Untitled change")
     slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:48] or "solution"
     kind = brief.get("kind", "feature")
-    fixed = [
-        f for f in fdata.get("findings", [])
-        if f.get("status") == "fixed" and f.get("severity") in ("blocker", "hard", "medium")
-    ]
+    fixed = [f for f in fdata.get("findings", []) if f.get("status") == "fixed" and f.get("severity") in ("blocker", "hard", "medium")]
     threats = brief.get("threats") or []
     decisions = [c for c in brief.get("checklist", []) if c.get("status") in ("decided", "known") and c.get("answer")]
     changed = [p for p, _, _ in changed_files(root, brief) if not NOISE_FILE.search(p)]
@@ -338,9 +416,14 @@ def cmd_compound(args):
         resolved = target.resolve()
         if root.resolve() not in resolved.parents and resolved != root.resolve():
             die(f"--write path must stay inside the repository: {args.write}")
+        rel = resolved.relative_to(root.resolve()).as_posix()
+        if re.search(r"(?:^|/)(?:AGENTS|CLAUDE|GEMINI)\.md$|(?:^|/)\.(?:claude|codex|agents|gemini|cursor|github|triplepstack|flow|git)/", rel):
+            die(f"{rel} is an agent instruction, config or state file: write the note under docs/solutions/ and let the user copy what they want")
+        if resolved.exists() and not args.force:
+            die(f"{rel} already exists: pick a new path, or add --force after the user agrees to replace it")
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(doc, encoding="utf-8")
-        print(f"wrote compound note to {resolved.relative_to(root.resolve())}")
+        print(f"wrote compound note to {rel}")
     else:
         print(doc, end="")
         print(f"\n# Suggested path (write only after user approval): docs/solutions/{today}-{slug}.md")
@@ -382,8 +465,7 @@ def cmd_status(args):
         has_repro = any(r.get("kind") == "repro" for r in runs)
         needed_checks = brief.get("checks", [])
         fresh_checks = sum(
-            1 for kind in needed_checks
-            if (run := latest(runs, kind)) and not run["exit"] and run["tree"] == tree and not is_noop_cmd(run.get("command"))
+            1 for kind in needed_checks if (run := latest(runs, kind)) and not run["exit"] and run["tree"] == tree and not is_noop_cmd(run.get("command"))
         )
         has_check_run = any(r.get("kind") in needed_checks for r in runs)
 
@@ -394,8 +476,7 @@ def cmd_status(args):
                 current_stage = stage
                 break
         elif stage == "explore":
-            done = ("refine" in completed_gates or "plan" in completed_gates or has_checklist or diff_exists
-                    or has_repro or (root / ".flow/plan.json").exists())
+            done = "refine" in completed_gates or "plan" in completed_gates or has_checklist or diff_exists or has_repro or (root / ".flow/plan.json").exists()
             if not done:
                 current_stage = stage
                 break
@@ -404,15 +485,15 @@ def cmd_status(args):
             if not done:
                 current_stage = stage
                 break
-        elif stage == "review":
-            if not has_review:
-                current_stage = stage
-                break
+        elif stage == "review" and not has_review:
+            current_stage = stage
+            break
 
     open_items = [f for f in findings if f.get("status") == "open"]
     if open_items:
-        counts = ", ".join(f"{sum(f.get('severity') == sev for f in open_items)} {sev}"
-                           for sev in SEVERITIES if any(f.get("severity") == sev for f in open_items))
+        counts = ", ".join(
+            f"{sum(f.get('severity') == sev for f in open_items)} {sev}" for sev in SEVERITIES if any(f.get("severity") == sev for f in open_items)
+        )
         open_summary = f"{len(open_items)} ({counts})"
     else:
         open_summary = "0"
@@ -427,7 +508,22 @@ def cmd_status(args):
     print(f"completed gates: {', '.join(completed_gates) if completed_gates else 'none'}")
     print(f"pending gates: {', '.join(pending_gates) if pending_gates else 'none'}")
     print(f"proof: {fresh_checks}/{len(needed_checks)} required check(s) fresh on current tree")
+    for kind, command in locked_commands(root, brief).items():
+        print(f"  locked {kind}: {command}")
     print(f"open findings: {open_summary}")
+    spent = review_spend(root)
+    cli_runs = [r for r in reviews if r.get("via") == "cli" and (not r.get("combined") or r.get("mode") == "review")]
+    if cli_runs:
+        print(f"CLI reviews: {len(cli_runs)}, ${spent} reported" + (f" of a ${cfg['review_budget_usd']} budget" if cfg["review_budget_usd"] else ""))
+    plan = load(root, "plan.json", {}) if (root / ".flow/plan.json").exists() else {}
+    tasks = [t for t in plan.get("tasks", []) if isinstance(t, dict)] if isinstance(plan, dict) else []
+    if tasks:
+        changed = {path for path, _, _ in changed_files(root, brief)}
+        started = [t.get("id") for t in tasks if any(f in changed for f in t.get("files") or [])]
+        print(f"plan: {len(started)}/{len(tasks)} task(s) with changes" + (f" ({', '.join(map(str, started))})" if started else ""))
+    worktrees = sorted(p.name for p in (root / ".flow/worktrees").iterdir() if p.is_dir()) if (root / ".flow/worktrees").is_dir() else []
+    if worktrees:
+        print(f"open worktrees: {', '.join(worktrees)} (merge each with 'flow worktree merge <task>')")
     if current_stage:
         stop_note = " (stop for user after this stage)" if current_stage in cfg["stops"] else ""
         print(f"current stage: {current_stage}")
@@ -438,6 +534,25 @@ def cmd_status(args):
     else:
         print("current stage: complete")
         print("next stage file: none (all chosen stages ready)")
+
+
+def active_flow(root, branch):
+    """The goal of an unfinished flow on this branch, or ''. A flow is finished when every gate of its stages is READY."""
+    kept = load_kept_baseline(root)
+    if not kept or kept.get("branch") != branch or not (root / ".flow/brief.json").exists():
+        return ""
+    try:
+        with cached_tree():
+            brief = load(root, "brief.json")
+            gates = [s for s in chosen_stages(brief) if s in GATES]
+            if all(not eval_gate_safe(root, s) for s in gates):
+                return ""
+    except SystemExit:
+        pass  # a gate that cannot even run (a missing or edited file) is not finished
+    try:
+        return str(json.loads((root / ".flow/brief.json").read_text(encoding="utf-8")).get("goal") or "unnamed")
+    except (OSError, json.JSONDecodeError):
+        return "unnamed"
 
 
 def cmd_start(args):
@@ -453,6 +568,18 @@ def cmd_start(args):
         stages = list(MODES[args.mode])
     base = args.base or detect_base(root, cfg) or die("cannot tell the base branch: add --base")
     git("rev-parse", "--verify", base + "^{commit}", cwd=root)
+    base_sha = git("merge-base", base, "HEAD", cwd=root, check=False) or die(f"'{base}' shares no history with HEAD")
+    kinds, commands = resolve_checks(root, cfg, args.check)  # before anything is set aside: a bad command changes nothing
+    overrides = overridden_checks(root, cfg, commands)
+    # The reviewer CLIs on PATH now: a review later run by another binary of the same name may be a stand-in.
+    reviewers = {name: os.path.realpath(found) for name in TOOLS for found in [shutil.which(name)] if found}
+    branch = git("branch", "--show-current", cwd=root) or "detached"
+    unfinished = active_flow(root, branch)
+    if unfinished and not args.restart:
+        die(
+            f"a flow is still running on {branch} (goal: {unfinished}). Resume it with 'flow status'. "
+            "Starting over sets its proof and findings aside, so ask the user first, then run flow start --restart"
+        )
     folder = state_dir(root)
     old = [p for p in folder.iterdir() if p.is_file()]
     if old:
@@ -463,75 +590,154 @@ def cmd_start(args):
         print(f"kept the previous work in {archive.relative_to(root)}")
         if tickets and any(p.name == "ticket.md" for p in old):
             print("  it held a .flow/ticket.md. If that is this ticket, it was written before this start: move it back")
+    if unfinished:
+        print(f"restarted an unfinished flow on {branch}: tell the user, and why")
+    start_signing(root)
     size = "small" if args.mode == "small" and not args.stages else "full"
-    save(root, "brief.json", {
-        "stages": stages, "size": size, "kind": args.kind, "base": base, "goal": args.goal, "done_when": [], "out_of_scope": [],
-        "checklist": [], "checks": args.check, "risk": args.risk, "threats": [], "performance": None, "test_changes": {},
-        **({"tickets": tickets, "criteria": None, "dropped": {}} if tickets else {})})
-    save(root, "baseline.json", {
-        "stages": stages, "size": size, "kind": args.kind, "base": base,
-        "checks": list(args.check), "risk": list(args.risk), "tickets": [t["key"] for t in tickets],
-    })
+    save(
+        root,
+        "brief.json",
+        {
+            "stages": stages,
+            "size": size,
+            "kind": args.kind,
+            "base": base,
+            "goal": args.goal,
+            "done_when": [],
+            "out_of_scope": [],
+            "checklist": [],
+            "checks": kinds,
+            "commands": commands,
+            "risk": args.risk,
+            "threats": [],
+            "performance": None,
+            "test_changes": {},
+            "started": True,
+            **({"tickets": tickets, "criteria": None, "dropped": {}} if tickets else {}),
+        },
+    )
+    gate_settings = {name: cfg[name] for name in GATE_SETTINGS}
+    save_baseline(
+        root,
+        {
+            "stages": stages,
+            "size": size,
+            "kind": args.kind,
+            "base": base,
+            "base_commit": base_sha,
+            "branch": branch,
+            "started_at": time.time(),
+            "overrides": overrides,
+            "reviewers": reviewers,
+            "checks": list(kinds),
+            "commands": commands,
+            "risk": list(args.risk),
+            "tickets": [t["key"] for t in tickets],
+            "settings": gate_settings,
+            "ignore_rules": ignore_rules_hash(root),
+        },
+    )
+    add_history(
+        root,
+        {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "branch": branch,
+            "goal": args.goal,
+            "stages": stages,
+            "size": size,
+            "kind": args.kind,
+            "checks": list(kinds),
+            "risk": list(args.risk),
+            "restart": bool(unfinished),
+        },
+    )
     print("brief written to .flow/brief.json")
+    for kind in kinds:
+        print(f"locked {kind} command: {commands[kind]}")
+    if commands:
+        print("only these commands count as proof. Tell the user which ones are locked")
+    if reviewers:
+        print("reviewer CLIs found: " + ", ".join(f"{name} ({path})" for name, path in reviewers.items()))
+    for kind, usual in overrides.items():
+        print(f"the {kind} command differs from what the project's files show ('{usual}'), so tell the user why")
     if tickets:
         print("now do the Record part of stages/0-ticket.md: write .flow/ticket.md and fill 'criteria' in the brief")
     for stage in stages:
         stop = ", then stop for the user" if stage in cfg["stops"] else ""
         print(f"- {stage}: {SKILL / 'stages' / (str(STAGES.index(stage) + 1) + '-' + stage + '.md')}{stop}")
+    if "review" in stages and "audit" in stages and not args.risk and not cfg["audit"]:
+        print("no risk: review and audit run as one pass (flow prompt both) in stage 6, unless the user wants them apart")
+
+
+NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def value_printed(value, output):
+    """Whether a number the agent reports for a perf run appears in the benchmark's own output."""
+    for found in NUMBER.findall(output or ""):
+        try:
+            if abs(float(found) - value) <= 1e-9 * max(1.0, abs(value)):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def cmd_run(args):
     root = repo_root()
-    command = args.command[1:] if args.command[:1] == ["--"] else args.command
-    if not command:
-        die("give a command after --")
-    use_shell = len(command) == 1 and bool(SHELL_META.search(command[0]))
-    if use_shell:
-        argv = command[0]
-    elif len(command) == 1:
-        try:
-            argv = shlex.split(command[0])
-        except ValueError as error:
-            die(f"cannot parse command: {error}")
-    else:
-        argv = command
-    if not argv:
-        die("give a command after --")
-    display = command[0] if len(command) == 1 else " ".join(command)
+    display = display_of(args.command)
+    brief = load(root, "brief.json", {})
+    locked = locked_commands(root, brief) if brief else {}
     tree = snapshot_tree(root)
-    # A stale Python cache can hide an edit made within the same second.
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    started = time.time()
-    try:
-        done = subprocess.run(argv, shell=use_shell, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace", timeout=args.timeout)
-        code, output = done.returncode, done.stdout
-    except FileNotFoundError:
-        missing = argv.split()[0] if isinstance(argv, str) else argv[0]
-        code, output = 127, f"command not found: {missing}"
-    except subprocess.TimeoutExpired as error:
-        partial = error.stdout or b""
-        code, output = 124, (partial.decode(errors="replace") if isinstance(partial, bytes) else partial) + "\ntimed out"
-    seconds = round(time.time() - started, 2)
+    code, output, seconds = execute(root, display, args.timeout)
     runs = load(root, "proof.json", [])
     number = len(runs) + 1
     log = state_dir(root) / f"proof-{number:03d}-{args.kind}.log"
     log.write_text(output, encoding="utf-8")
     changed = snapshot_tree(root) != tree
     setup = setup_failure(code, output)
-    runs.append({
-        "n": number, "kind": args.kind, "command": display, "exit": code, "seconds": seconds,
-        "tree": tree, "log": log.name, "value": args.value, "changed_files": changed, "setup_error": setup,
-    })
+    entry = {
+        "n": number,
+        "kind": args.kind,
+        "command": display,
+        "exit": code,
+        "seconds": seconds,
+        "tree": tree,
+        "log": log.name,
+        "value": args.value,
+        "changed_files": changed,
+        "setup_error": setup,
+    }
+    if args.kind in ("test", "e2e"):
+        entry["shows_tests"] = shows_tests(output, settings(root))
+        entry["shows_failures"] = shows_failures(output)
+    if args.value is not None:
+        entry["value_in_output"] = value_printed(args.value, output)
+    runs.append(entry)
     save(root, "proof.json", runs)
     lines = output.rstrip().splitlines()
-    print("\n".join(lines[-args.tail:]))
+    print("\n".join(lines[-args.tail :]))
     print(f"\n[proof {number}] {args.kind}: exit {code} in {seconds}s, full log .flow/{log.name}")
     if changed:
         print("[proof] this command changed files, so earlier proof is out of date")
     if setup:
-        print("[proof] it failed before testing anything (no tests collected, or an import or compile error), "
-              "so it does not count as a repro or a caught mutation")
+        print(
+            "[proof] it failed before testing anything (no tests collected, or an import or compile error), "
+            "so it does not count as a repro or a caught mutation"
+        )
+    wanted = locked.get(args.kind) or (locked.get("test") if args.kind == "mutation" else None)
+    if wanted and not same_command(display, wanted):
+        print(
+            f"[proof] this is not the {args.kind if args.kind in locked else 'test'} command locked at start ('{wanted}'), so it does not count as that proof"
+        )
+    if args.kind == "test" and entry.get("shows_tests") is False and not code:
+        print("[proof] no test results in the output, so this run does not count as test proof")
+    if args.kind == "test" and entry.get("shows_failures") and not code:
+        print("[proof] the output reports failing tests although the command exited 0, so it does not count as test proof")
+    if args.value is not None and not entry["value_in_output"]:
+        print(f"[proof] {args.value} does not appear in the output, so it does not count as a measurement")
+    if args.kind == "repro":
+        print("[proof] to prove a bug fix, run flow repro -- <command> once the fix is in")
     sys.exit(0 if args.keep_going else min(code, 125) if code > 0 else 1 if code else 0)
 
 
@@ -564,11 +770,15 @@ def main():
     wt.add_argument("action", choices=("create", "merge", "clean", "list"))
     wt.add_argument("name", nargs="?", default="", help="worktree name (e.g. task-a or visual-base)")
     wt.add_argument("--base", default="", help="base branch or commit for create (default: HEAD)")
+    wt.add_argument("--task", default="", help="for merge: the plan.json task whose files bound the merge (default: the name)")
+    wt.add_argument("--allow-outside", action="store_true", help="for merge: accept files outside the task. Only with the user's yes")
+    wt.add_argument("--branch", default="", help="for merge: a branch made elsewhere, such as a worker's own worktree; name the task")
     wt.set_defaults(run=cmd_worktree)
     comp = commands.add_parser("compound", help="distill finished flow lessons into a Markdown note for institutional memory")
-    comp.add_argument("--write", default="", help="write the compound note to a repo-relative file after user approval")
+    comp.add_argument("--write", default="", help="write the compound note to a new repo-relative file after user approval")
+    comp.add_argument("--force", action="store_true", help="replace an existing file. Only with the user's yes")
     comp.set_defaults(run=cmd_compound)
-    ticket = commands.add_parser("ticket", help="recognise a Jira, Linear or GitHub ticket and say how to read it")
+    ticket = commands.add_parser("ticket", help="recognise a Jira, Linear, GitHub, GitLab or Azure Boards ticket and say how to read it")
     ticket.add_argument("ticket", nargs="+", help="a key such as ABC-123 or '#12', or a link")
     ticket.set_defaults(run=cmd_ticket)
     start = commands.add_parser("start", help="begin a piece of work and list its stages")
@@ -578,41 +788,86 @@ def main():
     start.add_argument("--stages", help="any stages, comma separated, instead of a mode: " + ",".join(STAGES))
     start.add_argument("--kind", choices=("feature", "bug", "refactor"), default="feature")
     start.add_argument("--base", help="branch or commit the work starts from")
-    start.add_argument("--check", action="append", default=[], help="a kind of check this project has, such as test. Repeat it")
+    start.add_argument(
+        "--check",
+        action="append",
+        default=[],
+        metavar="KIND[=COMMAND]",
+        help="a check this project has, such as test='pytest -q'. Without a command, flow reads it from the project. Repeat it",
+    )
     start.add_argument("--risk", action="append", default=[], help="a risk from SKILL.md. Repeat it")
+    start.add_argument("--restart", action="store_true", help="set an unfinished flow on this branch aside. Only with the user's yes")
     start.set_defaults(run=cmd_start)
     run = commands.add_parser("run", help="run a command and record the real result")
-    run.add_argument("--kind", required=True, help="lint, types, test, build, e2e, repro, perf-before, perf-after, mutation")
+    run.add_argument("--kind", required=True, help="lint, types, test, build, security, e2e, perf-before, perf-after, mutation (a bug repro: flow repro)")
     run.add_argument("--value", type=float, help="measured number for a perf run")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--tail", type=int, default=30, help="lines of output to show")
     run.add_argument("--keep-going", action="store_true", help="exit 0 even if the command fails, for expected failures")
     run.add_argument("command", nargs=argparse.REMAINDER)
     run.set_defaults(run=cmd_run)
+    repro = commands.add_parser("repro", help="prove a bug fix: the command must fail with the source edits taken out and pass with them")
+    repro.add_argument("--timeout", type=int, default=1800)
+    repro.add_argument("--tail", type=int, default=30, help="lines of output to show")
+    repro.add_argument("--keep-going", action="store_true", help="exit 0 even when it does not prove the fix yet")
+    repro.add_argument("command", nargs=argparse.REMAINDER)
+    repro.set_defaults(run=cmd_repro)
+    perf = commands.add_parser("perf", help="benchmark the code without the source edits and with them, several runs each")
+    perf.add_argument("--metric", required=True, help="regular expression for the number in the output; its first group, if any")
+    perf.add_argument("--runs", type=int, default=5, help="runs on each side (at least 3; the median counts)")
+    perf.add_argument("--timeout", type=int, default=1800, help="seconds per run")
+    perf.add_argument("--keep-going", action="store_true", help="exit 0 even when a run fails")
+    perf.add_argument("command", nargs=argparse.REMAINDER)
+    perf.set_defaults(run=cmd_perf)
+    verify = commands.add_parser("verify", help="rerun the locked checks on the committed code, trusting no file flow wrote")
+    verify.add_argument("--kind", action="append", default=[], help="only this check kind (repeatable)")
+    verify.add_argument("--clean-copy", action="store_true", help="run in a fresh worktree of HEAD instead of the project folder")
+    verify.add_argument("--timeout", type=int, default=1800)
+    verify.add_argument("--tail", type=int, default=30, help="lines of output to show for a failed check")
+    verify.add_argument("--json", default="", metavar="FILE", help="also write the result as JSON to FILE, for CI to keep or read")
+    verify.set_defaults(run=cmd_verify)
+    mutate = commands.add_parser("mutate", help="break the changed lines one at a time and check the locked tests catch each break")
+    mutate.add_argument("--max", type=int, default=0, help="most breaks to try (default: the 'mutants' setting)")
+    mutate.add_argument("--timeout", type=int, default=None, help="seconds per break (default: five times the test run)")
+    mutate.add_argument("--tail", type=int, default=30, help="lines of output to show when the tests fail first")
+    mutate.add_argument("command", nargs=argparse.REMAINDER, help="optional: a test command naming test files of this change")
+    mutate.set_defaults(run=cmd_mutate)
     review = commands.add_parser("review", help="get a read-only review from another provider in an isolated snapshot")
-    review.add_argument("reviewer", choices=TOOLS)
-    review.add_argument("--mode", choices=("review", "audit"), default="review")
+    review.add_argument("reviewer", choices=(*TOOLS, "all"), help="a reviewer CLI, or all: each one the settings name, at once")
+    review.add_argument(
+        "--mode", choices=("review", "audit", "both"), default="review", help="both: one pass that reviews and audits, for a change with no risk"
+    )
     review.add_argument("--flavor", action="append", default=[], help="stack flavor file to include")
     review.add_argument("--timeout", type=int, default=1200)
     review.set_defaults(run=cmd_review)
     prompt = commands.add_parser("prompt", help="write the reviewer or auditor prompt (guide, goal, schema, filtered diff) for a fresh subagent")
-    prompt.add_argument("mode", choices=("review", "audit"))
+    prompt.add_argument("mode", choices=("review", "audit", "both"))
     prompt.add_argument("--flavor", action="append", default=[], help="stack flavor file to include")
     prompt.set_defaults(run=cmd_prompt)
     rec = commands.add_parser("record-review", help="record a fresh subagent review/audit JSON payload")
     rec.add_argument("--reviewer", default="subagent", help="reviewer label (e.g. subagent, claude, codex)")
-    rec.add_argument("--mode", choices=("review", "audit"), default="review")
+    rec.add_argument("--mode", choices=("review", "audit", "both"), default="review")
     rec.add_argument("--file", default="", help="path to JSON file (default: read stdin)")
     rec.set_defaults(run=cmd_record_review)
+    feedback = commands.add_parser("pr-feedback", help="after the PR is open: add its unresolved review threads and failing CI checks to the findings")
+    feedback.add_argument("--pr", default="", help="PR or MR number (default: the one for the current branch)")
+    feedback.set_defaults(run=cmd_pr_feedback)
     mark = commands.add_parser("mark", help="update a finding's status and proof note")
     mark.add_argument("id", help="finding id such as F1")
     mark.add_argument("status", choices=("fixed", "rejected", "skipped"))
-    mark.add_argument("--note", required=True, help="how the fix or rejection was proven")
+    mark.add_argument("--note", required=True, help="how the fix or rejection was proven (a rejected blocker or hard finding cites file:line)")
+    mark.add_argument("--where", default="", help="for fixed: the changed file that holds the fix, when it is not the cited one")
     mark.set_defaults(run=cmd_mark)
     check = commands.add_parser("check", help="check a gate")
     check.add_argument("gate", choices=GATES)
     check.set_defaults(run=cmd_check)
     args = parser.parse_args()
+    if args.name not in ("version", "doctor"):
+        root = git("rev-parse", "--show-toplevel", check=False)
+        if root:
+            put_back = recover(Path(root))
+            if put_back:
+                print("[flow] put back files an interrupted flow repro or flow mutate had changed: " + ", ".join(put_back))
     args.run(args)
 
 

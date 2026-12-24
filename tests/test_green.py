@@ -3,7 +3,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -20,7 +19,7 @@ FAKE = (
 import json,os,re,subprocess,sys
 a=sys.argv[1:]; d=os.environ["FAKE"]; real=open(os.environ["REALGH"]).read()
 helptext=next((p for p in real.split("=== ") if p.startswith(" ".join(a[:2])+chr(10))),"")
-S=json.load(open(d)); 
+S=json.load(open(d))
 def save(): json.dump(S,open(d,"w"))
 if a[-1]=="--help": print(helptext); sys.exit(0)
 for f in [x for x in a if x.startswith("--")]:
@@ -47,6 +46,46 @@ OK={"--project","--type","--summary","--description-file","--label","--parent","
 assert not [x for x in a if x.startswith("--") and x not in OK],a
 S["made"].append(dict(title=g("--summary"),body=open(g("--description-file")).read(),args=a)); json.dump(S,open(d,"w"))
 print(json.dumps({"fields":{"parent":{"key":g("--parent")}},"key":g("--project")+"-"+str(40+len(S["made"]))}))
+"""
+    % sys.executable
+)
+# Stands in for 'az boards work-item create'. az reads an argument that starts with @ from that file.
+AZ = (
+    """#!%s
+import json,os,sys
+a=sys.argv[1:]; d=os.environ["FAKE"]; S=json.load(open(d)); g=lambda k:a[a.index(k)+1] if k in a else None
+if a[:3]==["devops","project","show"]:
+    print(json.dumps({"name":g("--project"),"visibility":S.get("vis","private").lower()})); sys.exit(0)
+assert a[:3]==["boards","work-item","create"],a
+OK={"--org","--project","--type","--title","--description","--fields","--output"}
+assert not [x for x in a if x.startswith("--") and x not in OK],a
+assert g("--description").startswith("@"),a
+n=100+len(S["made"]); S["made"].append(dict(title=g("--title"),body=open(g("--description")[1:]).read(),args=a)); json.dump(S,open(d,"w"))
+print(json.dumps({"id":n,"fields":{"System.Title":g("--title")}}))
+"""
+    % sys.executable
+)
+# Stands in for 'glab api': project lookup, issue listing, and issue creation through the REST API.
+GLAB = (
+    """#!%s
+import json,os,sys,urllib.parse
+a=sys.argv[1:]; d=os.environ["FAKE"]; S=json.load(open(d))
+assert a[0]=="api",a
+def save(): json.dump(S,open(d,"w"))
+pos=[x for i,x in enumerate(a[1:],1) if not x.startswith("-") and a[i-1] not in ("--method","-f","-F")]
+end=pos[0]
+if "--method" in a:
+    f={}
+    for i,x in enumerate(a):
+        if x in ("-f","-F"): k,_,v=a[i+1].partition("="); f.setdefault(k,v)
+    body=open(f["description"][1:]).read() if f["description"].startswith("@") else f["description"]
+    n=S.get("start",7)+len(S["made"]); S["made"].append(dict(n=n,title=f["title"],body=body,args=a)); save()
+    print(json.dumps({"iid":n,"web_url":"https://gitlab.com/%%s/-/issues/%%d"%%(urllib.parse.unquote(end.split("/")[1]),n)}))
+elif "/issues" not in end:
+    if S.get("noaccess"): sys.stderr.write("404 Project Not Found"); sys.exit(1)
+    print(json.dumps({"id":42,"visibility":S["vis"].lower(),"issues_enabled":S.get("issues",True)}))
+else:
+    print(json.dumps([{"iid":i["n"],"title":i["title"]} for i in S["made"]]))
 """
     % sys.executable
 )
@@ -397,10 +436,7 @@ class Green(unittest.TestCase):
         self.assertIn("use the project key", self.run_("export", "--to", "jira", "--where", "shop").stderr)
         # JSON parsing picks the created issue's key even when the echoed description mentions another key.
         (self.d / ".greenfield/export.json").unlink()
-        echo_acli = (
-            f"#!{sys.executable}\nimport json, sys\n"
-            "print(json.dumps({'description': 'Depends on SHOP-12', 'key': 'SHOP-99'}))\n"
-        )
+        echo_acli = f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({{'description': 'Depends on SHOP-12', 'key': 'SHOP-99'}}))\n"
         self.tool("acli", echo_acli)
         c2, _ = self.code("--to", "jira", "--where", "SHOP")
         m1 = full()
@@ -413,6 +449,57 @@ class Green(unittest.TestCase):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn("created SHOP-99 for S1", r2.stdout)
 
+    def test_azure_boards(self):
+        A = ("--to", "azure", "--where", "acme/Shop", "--label", "cake")
+        self.map(full())
+        c, _ = self.code(*A)
+        self.assertIn("title:", self.run_("export", *A, "--go", c).stdout, "no az: connector")
+        (self.d / ".greenfield/export.json").unlink()
+        self.tool("az", AZ)
+        self.world(vis="PUBLIC")
+        self.assertIn("anyone can read", self.code(*A)[1])
+        self.world()
+        c, out = self.code(*A)
+        self.assertIn("acme/Shop is private", out)
+        r = self.run_("export", *A, "--go", c)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        made = self.made()
+        self.assertEqual(len(made), 2)
+        self.assertIn("User Story", made[0]["args"])
+        self.assertIn("https://dev.azure.com/acme", made[0]["args"])
+        self.assertIn("System.Tags=cake", made[0]["args"])
+        self.assertIn("AB#100", made[1]["body"], "the second one names the one it needs")
+        self.assertIn("- AB#100 blocks AB#101", r.stdout)
+        self.assertIn("https://dev.azure.com/acme/Shop/_workitems/edit/100", r.stdout)
+        self.assertEqual(self.run_("made", "S1", "123").returncode, 1, "a made key is AB#<id>")
+        self.assertIn("use organization/project", self.run_("export", "--to", "azure", "--where", "Shop").stderr)
+
+    def test_gitlab(self):
+        L = ("--to", "gitlab", "--where", "acme/web/shop")
+        self.map(full())
+        c, out = self.code(*L)
+        self.assertIn("could not check whether acme/web/shop is public", out, "no glab: connector, and it says so")
+        self.assertIn("title:", self.run_("export", *L, "--go", c).stdout)
+        (self.d / ".greenfield/export.json").unlink()
+        self.tool("glab", GLAB)
+        self.world(vis="PUBLIC")
+        self.assertIn("anyone can read", self.code(*L)[1])
+        self.world()
+        c, _ = self.code(*L)
+        r = self.run_("export", *L, "--go", c)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        made = self.made()
+        self.assertEqual([i["title"] for i in made], ["Order one cake and see its number", "Offer the next free day"])
+        self.assertIn("## Needs first\n\n#7", made[1]["body"])
+        self.assertIn("projects/acme%2Fweb%2Fshop/issues", made[0]["args"])
+        self.assertIn("- #7 Order one cake and see its number https://gitlab.com/acme/web/shop/-/issues/7", r.stdout)
+        self.assertEqual(self.run_("export", *L, "--go", c).returncode, 0)
+        self.assertEqual(len(self.made()), 2, "running it again makes no copies")
+        self.assertIn("use group/project", self.run_("export", "--to", "gitlab", "--where", "shop").stderr)
+        self.world(noaccess=True)
+        (self.d / ".greenfield/export.json").unlink()
+        self.assertIn("cannot open acme/web/shop on GitLab", self.run_("export", *L).stderr)
+
     def test_issue_is_readable_by_prod_flow(self):
         self.map(full())
         c, _ = self.code(*self.G)
@@ -421,7 +508,9 @@ class Green(unittest.TestCase):
         w = Path(self.t.name) / "w"
         w.mkdir()
         subprocess.run("git init -q -b main && git remote add origin https://github.com/acme/shop.git", shell=True, cwd=w)
-        out = subprocess.run([sys.executable, str(SKILL.parent / "triplepstack-flow/scripts/flow.py"), "ticket", url], cwd=w, capture_output=True, text=True).stdout
+        out = subprocess.run(
+            [sys.executable, str(SKILL.parent / "triplepstack-flow/scripts/flow.py"), "ticket", url], cwd=w, capture_output=True, text=True
+        ).stdout
         self.assertIn("#7: github", out)
 
     def test_wrong_shape_and_corrupt_export(self):

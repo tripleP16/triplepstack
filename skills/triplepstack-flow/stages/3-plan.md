@@ -5,7 +5,7 @@ Split the work so that each part can be built, checked and reviewed alone.
 1. Cut by behaviour and shared context, not by layer or role: keep tightly coupled files in one task, and leave something that works from end to end.
 2. Decide the pull requests. One purpose each, about 400 changed lines at most, refactoring apart from behaviour. A project rule on size wins. One PR is fine if it stays small.
 3. Tasks run one after another by default. Give tasks the same `parallel` name only if they share no files, no contracts and no order. The limit is in `flow settings`, three by default.
-4. If `risk` is not empty, open `references/security.md`. If the user cares about speed here, open `references/performance.md`.
+4. If `risk` is not empty, open `references/security.md`. If the change touches a schema, a deploy or infrastructure file, a public API, an event format or a feature flag, open `references/release-safety.md`; a changed migration file (Django, Alembic, Rails, Prisma, Flyway, Liquibase and the like) stops the gates until a threat in the brief says how it rolls back. If it changes a user interface, open `references/accessibility.md`. If the user cares about speed here, open `references/performance.md`.
 5. Write `.flow/plan.json`:
 
 ```json

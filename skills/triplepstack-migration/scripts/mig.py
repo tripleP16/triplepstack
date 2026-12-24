@@ -3,6 +3,7 @@
 
 Standard library only, Python 3.9+. State lives in .migration, which hides itself from git. The old project is only read.
 """
+
 import argparse
 import fnmatch
 import json
@@ -17,14 +18,135 @@ sys.dont_write_bytecode = True  # keeps the skill's folder clean
 from issues import Export, build_order, call, write
 
 TOPICS = ("inputs", "defaults", "permissions", "numbers", "time", "repeats", "errors", "effects", "outside", "data", "settings", "links")
-CODE = set("""c cc cpp h hpp cs java kt kts scala groovy go rs swift m mm dart py rb erb php phtml twig blade pl pm lua r jl ex exs erl clj hs ml fs vb bas cls frm
-    js jsx mjs cjs ts tsx mts cts vue svelte astro html htm xhtml jsp asp aspx cshtml ejs hbs pug liquid cfm sql psql plsql pks pkb prc trg cbl cob cpy jcl rpg
-    sh bash bat cmd ps1 graphql proto prisma""".split())
+CODE = set(
+    [
+        "c",
+        "cc",
+        "cpp",
+        "h",
+        "hpp",
+        "cs",
+        "java",
+        "kt",
+        "kts",
+        "scala",
+        "groovy",
+        "go",
+        "rs",
+        "swift",
+        "m",
+        "mm",
+        "dart",
+        "py",
+        "rb",
+        "erb",
+        "php",
+        "phtml",
+        "twig",
+        "blade",
+        "pl",
+        "pm",
+        "lua",
+        "r",
+        "jl",
+        "ex",
+        "exs",
+        "erl",
+        "clj",
+        "hs",
+        "ml",
+        "fs",
+        "vb",
+        "bas",
+        "cls",
+        "frm",
+        "js",
+        "jsx",
+        "mjs",
+        "cjs",
+        "ts",
+        "tsx",
+        "mts",
+        "cts",
+        "vue",
+        "svelte",
+        "astro",
+        "html",
+        "htm",
+        "xhtml",
+        "jsp",
+        "asp",
+        "aspx",
+        "cshtml",
+        "ejs",
+        "hbs",
+        "pug",
+        "liquid",
+        "cfm",
+        "sql",
+        "psql",
+        "plsql",
+        "pks",
+        "pkb",
+        "prc",
+        "trg",
+        "cbl",
+        "cob",
+        "cpy",
+        "jcl",
+        "rpg",
+        "sh",
+        "bash",
+        "bat",
+        "cmd",
+        "ps1",
+        "graphql",
+        "proto",
+        "prisma",
+    ]
+)
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|fixtures)/|[._-](test|spec)\.|(^|/)test_[^/]+$|_test\.")
 NOT_OURS = re.compile(r"(^|/)(node_modules|vendor|bower_components|\.git|\.migration|\.venv|venv|__pycache__)/|\.min\.(js|css)$")
 BUILT = re.compile(r"(^|/)(dist|build|target|out)/")
-NOT_CODE = set("md txt json yml yaml toml lock xml csv css scss sass less svg png jpg jpeg gif ico webp pdf woff woff2 ttf eot map log mp4 mp3 zip gitignore editorconfig".split())
-SECRET = re.compile(r"(?i)(?:pass(?:word|wd)?|secret|token|api_?key|private_?key)\w*['\"]?\)?\s*(?:=>|[:=,]|\|\||\?\?|\?:|\bor\b)\s*['\"][^'\"\s]{6,}|AKIA[0-9A-Z]{12,}|\b(?:sk|pk|rk)_live_\w+|-----BEGIN|://[^/\s:]+:[^@\s]+@")
+NOT_CODE = set(
+    [
+        "md",
+        "txt",
+        "json",
+        "yml",
+        "yaml",
+        "toml",
+        "lock",
+        "xml",
+        "csv",
+        "css",
+        "scss",
+        "sass",
+        "less",
+        "svg",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "ico",
+        "webp",
+        "pdf",
+        "woff",
+        "woff2",
+        "ttf",
+        "eot",
+        "map",
+        "log",
+        "mp4",
+        "mp3",
+        "zip",
+        "gitignore",
+        "editorconfig",
+    ]
+)
+SECRET = re.compile(
+    r"(?i)(?:pass(?:word|wd)?|secret|token|api_?key|private_?key)\w*['\"]?\)?\s*(?:=>|[:=,]|\|\||\?\?|\?:|\bor\b)\s*['\"][^'\"\s]{6,}|AKIA[0-9A-Z]{12,}|\b(?:sk|pk|rk)_live_\w+|-----BEGIN|://[^/\s:]+:[^@\s]+@"
+)
 
 
 def die(message):
@@ -68,6 +190,7 @@ def load():
 
 # --- evidence -----------------------------------------------------------------
 
+
 def said(value):
     return bool(str(value or "").strip())
 
@@ -108,7 +231,7 @@ def evidence(root, item, quote=True):
         return f"the quote '{code}' is too short to show anything: quote the whole statement the rule comes from"
     if SECRET.search(code):
         return "the quote seems to hold a password or key: quote a part without it"
-    if quoted_whole(code, flat(" ".join(lines[max(line - 4, 0):line + 3 + str(item["code"]).count("\n")]))):
+    if quoted_whole(code, flat(" ".join(lines[max(line - 4, 0) : line + 3 + str(item["code"]).count("\n")]))):
         return ""
     other = next((n for n, text in enumerate(lines, 1) if quoted_whole(code, flat(text))), None)
     return f"'{code[:60]}' is not at {item['at']}" + (f", it is at line {other}" if other else " nor anywhere else in that file")
@@ -145,7 +268,9 @@ def source_files(data, root, notes=None):
     ours = [n for n in names if not NOT_OURS.search(n)]
     code = [n for n in ours if kind(n) in CODE or any(covers(a, n) for a in also)]
     if notes is not None:
-        notes.append(f"{sum(not TEST_FILE.search(n) for n in code)} source files to look at, {sum(bool(TEST_FILE.search(n)) for n in code)} test files, {len(names) - len(ours)} files of others left out")
+        notes.append(
+            f"{sum(not TEST_FILE.search(n) for n in code)} source files to look at, {sum(bool(TEST_FILE.search(n)) for n in code)} test files, {len(names) - len(ours)} files of others left out"
+        )
         strange = sorted({"." + kind(n) if kind(n) else Path(n).name for n in ours if n not in set(code) and kind(n) not in NOT_CODE})
         if strange:
             notes.append(f"not counted as source: {', '.join(strange[:12])}. If one of them is code, add it to 'also' in the map")
@@ -161,6 +286,7 @@ def nobody_looked(data, root):
 
 
 # --- checks -------------------------------------------------------------------
+
 
 def ids_ok(items):
     ids = [i.get("id") for i in items]
@@ -254,7 +380,12 @@ def check_flow(data, root, flow):
     for item in findings:
         what = str(item.get("what") or "says nothing")
         name = f"{item['id']} ({what if len(what) < 90 else what[:87] + '...'})"
-        for field, allowed in (("kind", ("caveat", "bug", "security")), ("topic", TOPICS), ("proof", ("ran", "read", "user")), ("decision", ("keep", "fix", "drop", "later"))):
+        for field, allowed in (
+            ("kind", ("caveat", "bug", "security")),
+            ("topic", TOPICS),
+            ("proof", ("ran", "read", "user")),
+            ("decision", ("keep", "fix", "drop", "later")),
+        ):
             if item.get(field) not in allowed:
                 problems.append(f"{name}: '{field}' is one of {', '.join(allowed)}")
         if not said(item.get("what")):
@@ -302,7 +433,9 @@ def check_all(data, root):
             problems, notes = problems + more, notes + less
     unseen = nobody_looked(data, root)
     if unseen:
-        problems.append(f"{len(unseen)} source files that nobody looked at. Add them to a flow, or to 'ignored' with a reason. See mig files. The first: {', '.join(unseen[:5])}")
+        problems.append(
+            f"{len(unseen)} source files that nobody looked at. Add them to a flow, or to 'ignored' with a reason. See mig files. The first: {', '.join(unseen[:5])}"
+        )
     if problems:
         return problems, notes
     features = moving_features(data)
@@ -345,6 +478,7 @@ def cmd_files(args):
 
 # --- specs --------------------------------------------------------------------
 
+
 def heads(plain):
     return (lambda t: f"\n{t}\n") if plain else (lambda t: f"\n## {t}\n")
 
@@ -365,7 +499,7 @@ def feature_text(data, feature, keys, plain=False, security=True):
     hidden = [i for i in mine if i["kind"] == "security" and not security]
     mine = [i for i in mine if i not in hidden]
     key = f" ({keys[flow['id']]})" if flow["id"] in keys else ""
-    lines = [f"Part of the flow \"{flow['name']}\"{key}, for: {flow['who']}.", "", feature["today"], head("Acceptance criteria")]
+    lines = [f'Part of the flow "{flow["name"]}"{key}, for: {flow["who"]}.', "", feature["today"], head("Acceptance criteria")]
     places = [f"- {e['what']}: {e['at']}" for e in data["entries"] if e["id"] in feature.get("entries", [])]
     checks = [(r, sentence(r["text"])) for r in feature["rules"]]
     checks += [(i, f"Same as today: {sentence(i['what'])}") for i in mine if i["decision"] == "keep"]
@@ -375,12 +509,15 @@ def feature_text(data, feature, keys, plain=False, security=True):
         lines.append(f"- AC{number}: {text} Example: {item['example']}{doubt}")
         if said(item.get("at")):
             places.append(f"- AC{number}: {item['at']} {quote(item['code'])}")
-    lines += [head("How to check"), "Run every example on the old and on the new version. Only what is marked \"changed on purpose\" may differ."]
+    lines += [head("How to check"), 'Run every example on the old and on the new version. Only what is marked "changed on purpose" may differ.']
     for title, choice in (("Left behind on purpose", "drop"), ("Not decided yet", "later")):
         chosen = [f"- {i['what']}" + (f" ({i['at']})" if said(i.get("at")) else "") for i in mine if i["decision"] == choice]
         lines += [head(title), *chosen] if chosen else []
     if hidden:
-        lines += [head("Before you start"), f"Ask whoever runs the migration about {', '.join(i['id'] for i in hidden)}. It is left out of this text on purpose."]
+        lines += [
+            head("Before you start"),
+            f"Ask whoever runs the migration about {', '.join(i['id'] for i in hidden)}. It is left out of this text on purpose.",
+        ]
     lines += [head("In the old code"), *places]
     if feature.get("needs"):
         lines += [head("Needs first"), ", ".join(keys.get(n, n) for n in feature["needs"])]
@@ -425,8 +562,22 @@ def cmd_show(args):
     theirs = [n for n in targets if (place / n).exists() and not (place / n).read_text(encoding="utf-8", errors="replace").startswith(MARK)]
     if theirs:
         die(f"{', '.join(theirs)} in {place} was not written by mig show, so it stays. Choose another --out folder, or move the file")
-    index = [f"# {data['name']}", "", f"**Why:** {data['why']}", "", f"**Moves to:** {data['new']}", "", f"**Switching over:** {data['switch']}", "",
-             "**Must not break:**", "", *(f"- {k}" for k in data["must_keep"]), "", "## Flows", ""]
+    index = [
+        f"# {data['name']}",
+        "",
+        f"**Why:** {data['why']}",
+        "",
+        f"**Moves to:** {data['new']}",
+        "",
+        f"**Switching over:** {data['switch']}",
+        "",
+        "**Must not break:**",
+        "",
+        *(f"- {k}" for k in data["must_keep"]),
+        "",
+        "## Flows",
+        "",
+    ]
     for flow in data["flows"]:
         file = spec_name(flow)
         mine = [f for f in order if f["flow"] == flow["id"]]
@@ -457,8 +608,10 @@ def listing(data, items, made):
 
 # --- export -------------------------------------------------------------------
 
+
 class Specs:
     """What issues.py needs to know to export the specs."""
+
     prog, word, folder = "mig", "specs", staticmethod(folder)
 
     def ready(self):
@@ -487,7 +640,7 @@ class Specs:
         listing(data, items, made)
 
     def kind(self, item, now):
-        default = {"jira": ("Epic", "Story")}.get(now["to"], ("", ""))
+        default = {"jira": ("Epic", "Story"), "azure": ("Epic", "User Story")}.get(now["to"], ("", ""))
         return (now["type"] or default[1]) if "flow" in item else (now["flow_type"] or default[0])
 
     def warnings(self, data, now):

@@ -4,10 +4,12 @@ import sys
 import unittest
 from pathlib import Path
 import test_flow as t
-from test_flow import Base, sh, TOPICS
+from test_flow import Base, sh
 
 
-class Flex(Base):
+class FlexBase(Base):
+    """A test project with its own HOME, for tests about settings. Holds no tests of its own, so it can be shared."""
+
     def setUp(self):
         super().setUp()
         self.home = Path(self.t.name) / "home"
@@ -16,7 +18,10 @@ class Flex(Base):
         os.environ["HOME"] = str(self.home)
 
     def tearDown(self):
-        os.environ["HOME"] = self.old
+        if self.old is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old
         super().tearDown()
 
     def conf(self, where, **k):
@@ -25,8 +30,11 @@ class Flex(Base):
         (d / "settings.json").write_text(json.dumps(k))
 
     def start(self, *a):
-        return self.flow("start", "--goal", "g", *a)
+        # Each start here begins new work on purpose, so it sets the unfinished one aside.
+        return self.flow("start", "--goal", "g", "--restart", *a)
 
+
+class Flex(FlexBase):
     def test_modes_list_only_their_stages(self):
         for mode, n in (("full", 9), ("small", 3), ("debug", 3), ("plan", 3), ("review", 1)):
             r = self.start("--mode", mode)
@@ -56,22 +64,17 @@ class Flex(Base):
         out = self.ok("pr")
         self.assertIn("proof, review, audit", out)
         self.assertIn("nobody reviewed", out)
-        self.start("--stages", "proof,pr", "--check", "test")
+        self.start("--stages", "proof,pr", "--check", f"test={t.TEST_CMD}")
         (self.r / ".flow/pr.md").write_text("ok")
         self.no("pr", "no recorded test run")
+        self.change()
         self.runtests()
         self.broke()
         self.ok("pr")
         self.start("--stages", "review,fix,pr")
         (self.r / ".flow/pr.md").write_text("ok")
         self.no("pr", "run the review stage")
-        self.js(
-            "findings.json",
-            {
-                "reviews": [{"mode": "review", "tree": "t", "reviewer": "x"}],
-                "findings": [{"id": "F1", "severity": "soft", "status": "open", "claim": "c"}],
-            },
-        )
+        self.record([{"severity": "soft", "file": "new.py", "line": 1, "claim": "c", "evidence": "e", "fix": "f"}])
         self.no("pr", "must be fixed")
 
     def test_plan_without_refine(self):
@@ -128,7 +131,7 @@ class Flex(Base):
             ({"must_fix": ["huge"]}, "does not know"),
             ({"review": ["bard"]}, "does not know"),
             ({"stops": ["plan"]}, "must keep 'pr'"),
-            ({"host": "x"}, "github or gitlab"),
+            ({"host": "x"}, "github, gitlab, bitbucket or azure"),
             ({"break_tests": "x"}, "always, full or never"),
             ({"models": {"codex": 123}}, "non-empty model name string"),
             ({"versions": {"vue": "latest"}}, "version string"),
@@ -186,7 +189,7 @@ class Flex(Base):
         self.assertIn("go.md", out)
         self.assertNotIn("nuxt.md", out)
         self.assertIn("gitlab.md", out)
-        self.conf(self.r, stacks=["rust"])
+        self.conf(self.r, stacks=["cobol-on-cogs"])
         self.assertIn("no stack flavor named", self.flow("detect").stderr)
 
     def test_base_choice(self):
@@ -206,7 +209,7 @@ class FlexReview(t.Review):
 
     def test_review_alone_and_model(self):
         (self.r / "new.py").write_text("1\n")
-        (self.r / ".triplepstack").mkdir()
+        (self.r / ".triplepstack").mkdir(exist_ok=True)
         (self.r / ".triplepstack/settings.json").write_text('{"models":{"codex":"m-1"}}')
         self.assertEqual(self.flow("start", "--goal", "check it", "--mode", "review").returncode, 0)
         for n, has in (("codex", True), ("claude", False)):
@@ -215,8 +218,6 @@ class FlexReview(t.Review):
             self.assertEqual("m-1" in json.loads(Path(self.seen).read_text())["argv"], has)
 
 
-for n in ("Detect", "Proof", "Plan", "Review", "Fix", "End"):
-    pass
 if __name__ == "__main__":
     s = unittest.TestSuite()
     l = unittest.TestLoader()

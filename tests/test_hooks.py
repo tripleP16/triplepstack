@@ -1,4 +1,5 @@
 """Tests for the optional PreToolUse guard hook and flow install-hooks."""
+
 import json
 import os
 import subprocess
@@ -109,6 +110,35 @@ class AntigravityGuardHook(unittest.TestCase):
                 self.assertEqual(set(res), {"decision", "reason"})
                 self.assertEqual(res["decision"], "deny")
 
+    def test_agents_and_hooks_for_each_harness(self):
+        sys.path.insert(0, str(FLOW.parent))
+        import installer
+
+        reviewer = (FLOW.parents[3] / "agents/triplepstack-reviewer.md").read_text(encoding="utf-8")
+        agy = installer.agent_for("antigravity", reviewer)
+        head = agy.split("\n---\n")[0]
+        self.assertIn("subagent: true", head)
+        self.assertIn("  - view_file", head)
+        self.assertNotIn("  - Read", head)
+        self.assertIn("  - read_file", head.split("disallowedTools:")[0], "the Antigravity CLI reads with read_file")
+        for denied in ("write_to_file", "write_file", "replace_file_content", "edit_file", "run_command", "call_mcp_tool"):
+            self.assertIn(f"  - {denied}\n", head.split("disallowedTools:")[1] + "\n")
+        worker = installer.agent_for("antigravity", (FLOW.parents[3] / "agents/triplepstack-worker.md").read_text(encoding="utf-8"))
+        whead = worker.split("\n---\n")[0]
+        for tool in ("write_file", "edit_file", "run_command"):
+            self.assertIn(f"  - {tool}\n", whead.split("disallowedTools:")[0])
+        self.assertIn("  - call_mcp_tool", whead.split("disallowedTools:")[1], "no subagent changes a tracker")
+        codex = installer.agent_for("codex", reviewer)
+        self.assertIn("You are read-only", codex)
+        self.assertNotIn("tools:", codex.split("\n---\n")[0])
+        merged = installer.merge_hook_config("codex", {}, "python3 guard.py")
+        matcher = merged["hooks"]["PreToolUse"][0]["matcher"]
+        for tool in ("shell", "exec_command", "apply_patch", "mcp__"):
+            self.assertIn(tool, matcher)
+        agy_hooks = installer.merge_hook_config("antigravity", {}, "python3 guard.py")
+        for tool in ("read_file", "call_mcp_tool", "run_command"):
+            self.assertIn(tool, agy_hooks["triplepstack-guard"]["PreToolUse"][0]["matcher"])
+
     def test_allows_normal_antigravity_tool_calls(self):
         self.assertIsNone(check_hook(self.agy("write_file", {"Path": "/tmp/repo/.flow/brief.json"})))
         self.assertIsNone(check_hook(self.agy("run_command", {"CommandLine": "python3 flow.py run --kind test -- pytest"})))
@@ -138,10 +168,14 @@ class InstallHooks(unittest.TestCase):
             repo = self.make_repo(tmp)
             # Pre-existing user hooks must be preserved.
             (repo / ".claude").mkdir()
-            (repo / ".claude/settings.local.json").write_text(json.dumps({
-                "permissions": {"allow": ["Read"]},
-                "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo keep"}]}]},
-            }))
+            (repo / ".claude/settings.local.json").write_text(
+                json.dumps(
+                    {
+                        "permissions": {"allow": ["Read"]},
+                        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo keep"}]}]},
+                    }
+                )
+            )
             (repo / ".agents").mkdir()
             (repo / ".agents/hooks.json").write_text(json.dumps({"other-hook": {"enabled": True}}))
 
@@ -163,6 +197,8 @@ class InstallHooks(unittest.TestCase):
             self.assertEqual(len(pre), 2)
             self.assertEqual(pre[0]["hooks"][0]["command"], "echo keep")
             self.assertIn("guard.py", pre[1]["hooks"][0]["command"])
+            for tool in ("NotebookEdit", "Bash", "mcp__"):
+                self.assertIn(tool, pre[1]["matcher"])
 
             agy_cfg = json.loads((repo / ".agents/hooks.json").read_text())
             self.assertEqual(agy_cfg["other-hook"], {"enabled": True})
@@ -181,7 +217,9 @@ class InstallHooks(unittest.TestCase):
             self.assertEqual(codex_inst.returncode, 0, codex_inst.stderr)
             codex_cfg = json.loads((repo / ".codex/hooks.json").read_text())
             self.assertIn("guard.py", codex_cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
-            codex_rem = subprocess.run([sys.executable, "-B", str(FLOW), "install-hooks", "--target", "codex", "--uninstall"], cwd=repo, capture_output=True, text=True)
+            codex_rem = subprocess.run(
+                [sys.executable, "-B", str(FLOW), "install-hooks", "--target", "codex", "--uninstall"], cwd=repo, capture_output=True, text=True
+            )
             self.assertEqual(codex_rem.returncode, 0, codex_rem.stderr)
             self.assertEqual(json.loads((repo / ".codex/hooks.json").read_text()), {})
 
@@ -198,8 +236,27 @@ class InstallHooks(unittest.TestCase):
             for folder in (".claude/agents", ".agents/agents", ".codex/agents"):
                 installed = sorted(p.name for p in (repo / folder).glob("triplepstack-*.md"))
                 self.assertEqual(len(installed), 4, folder)
+            claude_reviewer = (repo / ".claude/agents/triplepstack-reviewer.md").read_text()
+            self.assertIn("disallowedTools", claude_reviewer)
+            self.assertIn("  - view_file", (repo / ".agents/agents/triplepstack-reviewer.md").read_text())
+            self.assertIn("note: Codex reads this agent's tool limits from its instructions only", inst.stdout)
+            for folder in (".agents/agents", ".codex/agents"):
+                # Other harnesses get no Claude-only keys, and the tool limits in words; Antigravity also natively.
+                text = (repo / folder / "triplepstack-reviewer.md").read_text()
+                head = text.split("\n---\n", 1)[0]
+                for key in ("omitClaudeMd", "  - Read", "  - Bash", "isolation"):
+                    self.assertNotIn(key, head, folder)
+                if folder == ".codex/agents":
+                    for key in ("disallowedTools", "maxTurns", "tools:"):
+                        self.assertNotIn(key, head, folder)
+                self.assertIn("name: triplepstack-reviewer", text)
+                self.assertIn("You are read-only", text)
+                worker = (repo / folder / "triplepstack-worker.md").read_text()
+                self.assertIn("Edit only the files your task names", worker)
 
-            rem = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--target", "all", "--uninstall"], cwd=repo, capture_output=True, text=True)
+            rem = subprocess.run(
+                [sys.executable, "-B", str(FLOW), "install-agents", "--target", "all", "--uninstall"], cwd=repo, capture_output=True, text=True
+            )
             self.assertEqual(rem.returncode, 0, rem.stderr)
             for folder in (".claude/agents", ".agents/agents", ".codex/agents"):
                 self.assertEqual(list((repo / folder).glob("triplepstack-*.md")), [], folder)

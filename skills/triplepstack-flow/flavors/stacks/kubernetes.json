@@ -1,0 +1,14 @@
+[
+ {
+  "id": "latest-image",
+  "files": "*.yaml *.yml",
+  "bad": "^\\s*image:\\s*[\"']?[^\\s\"':@]+(?::latest)?[\"']?\\s*$",
+  "say": "Image without a pinned tag (or :latest). Pin a version, and a digest for production."
+ },
+ {
+  "id": "privileged",
+  "files": "*.yaml *.yml",
+  "bad": "^\\s*privileged:\\s*true\\b|^\\s*allowPrivilegeEscalation:\\s*true\\b",
+  "say": "Privileged containers can take over the node. Drop privileges unless this is a node agent."
+ }
+]

@@ -1,10 +1,10 @@
 ---
 name: triplepstack-migration
-description: Legacy-code reverse engineering that turns an old codebase into code-quoted business rules, caveats, bugs and security findings, then parity-testable migration specs and optional Jira, Linear or GitHub issues. Use when rewriting, replatforming or migrating an old project, or auditing what legacy code really does.
+description: Legacy-code reverse engineering that turns an old codebase into code-quoted business rules, caveats, bugs and security findings, then parity-testable migration specs and optional Jira, Linear, GitHub, GitLab or Azure Boards issues. Use when rewriting, replatforming or migrating an old project, or auditing what legacy code really does. Not for upgrading a dependency or framework version, or for reviewing a current change (triplepstack-flow).
 license: MIT
-compatibility: Requires Python 3.9+ (optional git, gh, acli, or tracker MCP for export).
+compatibility: Requires Python 3.9+ (optional git, gh, glab, acli, or tracker MCP for export).
 metadata:
-  version: "0.2.1"
+  version: "0.3.0"
 ---
 
 # triplepstack-migration: from an old project to proven specs
@@ -41,7 +41,7 @@ Play the flows back and ask "What is wrong or missing here?" Set `confirmed` onl
 
 One flow at a time, following `explore.md`. End each with `mig check F1`.
 
-Whenever your tool supports subagents, explore each flow in a fresh isolated subagent. With three flows or more, offer to run up to three at a time. Give each subagent only: the path of the old project, its flow and that flow's entries from `map.json`, `explore.md`, and `map.md`. Each writes only its own `.migration/flows/<ID>.json`. Run `mig check <ID>` on each yourself when it returns.
+Whenever your tool supports subagents, explore each flow in a fresh read-only subagent (`triplepstack:triplepstack-explorer` in Claude Code). With three flows or more, offer to run up to three at a time. Give each subagent only: the path of the old project, its flow and that flow's entries from `map.json`, and the questions from `explore.md`; ask it for every rule, caveat and finding with its `file:line` and quote, as many lines as that takes. Subagents never write files: you write `.migration/flows/<ID>.json` from what each one returns, open the quoted lines yourself to check them, then run `mig check <ID>`.
 
 ## 4. Decide
 
@@ -58,7 +58,7 @@ Set `decided` on the flow after they answer. Tell them about security problems a
 
 Run `mig check` until it prints READY. It also names every source file nobody looked at. Then `mig show` writes one spec per flow. Show the list it prints, say where the files are, and ask what to change. If they want the specs in the project, use `--out <folder>`. It replaces only files that `mig show` wrote, and stops at any other file with the same name.
 
-Then ask: "Do you want these in Linear, in Jira, in GitHub Issues, or only as files?" Ask for the team, project or repository, and follow `export/<linear|jira|github>.md` in this folder, with `mig` as the command. Each flow becomes a parent issue with its features under it.
+Then ask: "Do you want these in Linear, in Jira, in GitHub Issues, in GitLab Issues, in Azure Boards, or only as files?" Ask for the team, project or repository, and follow `export/<linear|jira|github|gitlab|azure>.md` in this folder, with `mig` as the command. Each flow becomes a parent issue with its features under it.
 
 Wait for an explicit yes from the user to the exact list and place that `mig export` prints before creating issues—never run `--go <code>` in the same turn without waiting for their answer. Afterwards give the links, and say what is still undecided or was never reproduced.
 

@@ -4,8 +4,46 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
+- **`flow perf --metric '<regex>' -- <benchmark>`** measures the old code (source edits taken out) and the new code several runs each, records the medians and the spread, and the gate calls a gain inside the spread noise. Hand-typed single runs count only with a `single_run_reason` in the brief, and `flow check` tells the user; benchmarks that print, list or are written inline are refused.
+- `flow review` records each CLI review's time, and its cost and tokens when the CLI reports them; `flow status` and `flow summary` show the totals, and the new `review_budget_usd` setting stops further CLI reviews past a budget. `flow status` also lists the locked commands, plan task progress and open worktrees.
+- **`flow pr-feedback`** turns a GitHub PR's unresolved review threads and failing checks, or a GitLab MR's open discussions and failed pipeline, into open findings, so the same fix gate settles them before the next push. **`flow verify --json FILE`** writes a machine-readable result, and `assets/ci/` holds GitHub Actions and GitLab CI workflows that run it on every PR.
+- **Monorepos:** `flow detect` and `flow start` read workspace manifests (package.json and lerna workspaces, pnpm-workspace.yaml, Cargo workspace members, go.work, settings.gradle, Maven modules). A JavaScript workspace gets one runner command (turbo, nx, pnpm -r, npm --workspaces, yarn workspaces); a Cargo workspace gets `--workspace`; a Go workspace lists its modules; and a polyglot one runs each package's own check in turn.
+- A changed schema migration needs a passing `flow run --kind migration` on the current code, not only a rollback threat; `migration_check_reason` excuses it, and `flow check pr` tells the user.
+- Rust, Java/Kotlin, .NET and Rails advice is version-aware: flow reads `rust-version` or the pinned toolchain, the Maven or Gradle Java release, the target framework, and the locked Rails version, and shows only the sections for that version.
+- **Evals:** removed the benchmark suites and every recorded result: the A/B runner and its task suites (`evals/repos`, `evals/tasks`), `evals/BENCHMARK.md`, the `results-*.json` files and transcripts, which git now ignores. What stays is the routing and activation harness (with a second held-out set, `--cases heldout2`), the gate attacks and the live reviewer smoke test. Answers that mention rate limits are no longer read as provider refusals.
+- **`flow review all`** runs every reviewer CLI the settings name at the same time, each on its own snapshot and `review_id`, and lists a problem two of them found once, with the worse severity.
+- **Azure Boards** work items (`AB#123` and `_workitems/edit/` links) as tickets, with a tracker guide, and as an export target for greenfield and migration (`az boards work-item create`, with the project's visibility checked first).
+- `references/post-merge.md`: what to watch after a release, canary and rollback steps, an incident and postmortem flow, and a flow for security advisories that need code changes. The flow skill routes incidents and advisories to it.
+- Security scanners: `npm audit`, `pnpm audit`, and `osv-scanner` (its config file, or any lockfile when nothing more specific is installed).
+- Command detection finds the standard library's `unittest` runner and `pytest` named in `requirements*.txt` or `pyproject.toml`; with no command at the top of a monorepo, `flow start` names what each package would run.
+- A changed schema migration (Django, Alembic, Rails, Prisma, Flyway, Liquibase and the like) needs a threat in the brief that says how it rolls back. UI file changes with no screenshot, recording or passing e2e run are named to the user, or refused with the new `ui_proof: require` setting.
+- `flow worktree merge <task> --branch <branch>` puts a worker branch made outside flow (a harness-isolated worktree) through the same task-scope check; `flow check` names changed files no task in `plan.json` lists.
+- Eval: `--activation-eval --cases heldout --tools full` (18 held-out prompts written without the descriptions' wording, with the normal coding tools in view and only read-only ones allowed), and `--trigger-eval --provider agy`.
+- **Locked proof commands.** `flow start --check test='<command>'` (or the `commands` setting, or what the project's files show) fixes each check's command; only runs of those commands count. Commands that chain with `;`, `||`, `&` or a new line are refused, shell commands run with `pipefail`, and a test run counts only when its output shows tests ran and none failed (`test_evidence` for other runners).
+- **`flow repro`** proves a bug fix by script: it takes the source edits out, sees the new test fail for the right reason, puts them back and sees it pass, with a journal so an interrupted run restores the code.
+- **`flow verify`** reruns every locked check on the committed code (in place, or `--clean-copy` in a fresh worktree) and judges the output afresh, trusting no file flow wrote. Without a flow it uses the committed `commands` setting, so CI or a reviewer can run it. Stage 9 puts its result in the PR.
+- **Bitbucket Cloud and Azure DevOps** as code hosts: detected from the remote, with host guides for opening a draft PR, reading checks and comments. The guard asks before `az repos|boards|pipelines` writes and before `curl`, `wget` or `http` send data to a host other than this machine.
+- **GitLab issues** as tickets (`#12`, `group/sub/project#12`, `/-/issues/` links, self-managed hosts) with a tracker guide, and as an export target for greenfield and migration through `glab api` or a connector, with the same visibility and duplicate checks as GitHub.
+- **`flow mutate`** breaks the changed lines one at a time (comparisons, equality, a dropped or added negation, `and`/`or`, booleans, 0 and 1, arithmetic) and checks the locked tests catch each break; `mutation`, `mutants` and `mutation_score` settings.
+- **Signed state.** `.flow/proof.json`, `findings.json` and `baseline.json` are HMAC-signed with a key kept inside `.git`; any hand edit or deletion stops the gates until `flow start --restart`. `flow start` refuses while a flow is running on the branch, and `flow check` reports how often a branch was restarted.
+- Gate settings, the plan (after `flow check plan`) and ignore rules are snapshotted at the start; relaxing any of them later fails the gates.
+- **Review binding.** Each `flow prompt` carries a one-time `review_id`; `flow record-review` accepts only the reply with the latest id, on the code that prompt was made from. `verified_review` (default `risky`) asks for one review that flow runs itself through a reviewer CLI. `agy` (Antigravity) joins `claude` and `codex` as a reviewer.
+- `flow prompt both` / `--mode both`: one fresh reader reviews and audits a change with no risk, saving a round.
+- `flow mark` refuses `fixed` while the cited file is unchanged since the report (`--where` names another file), and a rejected blocker or hard finding must cite an existing `file:line`; `flow check pr` shows those rejections to the user.
+- `flow worktree merge` refuses files outside the task's `files` in `plan.json` unless `--allow-outside`.
+- Eight match-only stack flavors with 20 advisory checks (98 across 19 stacks): Rust, Java/Kotlin, .NET, Rails, SQL migrations, Docker, Terraform, Kubernetes. Command detection for Maven, Gradle, .NET and Ruby, and security scanner detection (`semgrep`, `gitleaks`, `brakeman`, `bandit`, `cargo audit`, `govulncheck`, `pip-audit`, `trivy`, `checkov`) for `--check security`.
+- `references/release-safety.md` (mixed versions, rollback, expand-migrate-contract, contracts, flags) and `references/accessibility.md` (WCAG 2.2 AA), opened from the plan stage.
+- Plugin icon, keywords and declared network hosts; `.claude-plugin/marketplace.json` with a one-step install line; full Antigravity manifest (`$schema`, version, logo, keywords). `tools/release.py check` verifies all three manifests agree.
+- Reproducible release package (fixed timestamps and modes, tracked files only), a CycloneDX 1.6 bill of materials, `SHA256SUMS`, and a signed build provenance attestation for both in the release workflow. `release.py new` also runs the eval dry run and `claude plugin validate`. CI pins the CLI versions it installs.
+- Red-team guard suite (`tests/test_guard_redteam.py`) covering Claude, Codex (`shell` lists, `apply_patch`) and Antigravity payloads.
+- Ten near-neighbour trigger cases and six near-neighbour distractor skills (39 cases, 12 distractors).
+- `--gate-attacks` (also part of `--dry-run`, so CI runs it): 35 scripted shortcuts against the gates, each in its own repository, must be refused for their expected reason while honest work reaches READY.
+- `--activation-eval`: each prompt goes to a headless Claude Code session with this plugin and a generated plugin of the 12 look-alike skills loaded, and the first `Skill` call the harness makes is graded. `--trials N` for both trigger modes, with per-trial accuracy and unstable cases. Reports keep only the skills under test, never the machine's own skill names or paths. A usage limit or outage stops the run and marks it incomplete instead of counting as wrong answers.
+- `ruff.toml` with security, bug and upgrade rules; CI lints the whole repo, validates the plugin and marketplace with `claude plugin validate --strict --profile directory`, and tests on macOS too.
 - Native strict-validated plugin manifests for **Claude Code** (`.claude-plugin/plugin.json`, `hooks/hooks.json`, validated via `claude plugin validate --strict`) and **Antigravity** (`plugin.json`, `hooks.json`) alongside `npx skills add` support.
 - Bundled subagents in `skills/triplepstack-flow/assets/agents/` (kept in sync with `agents/` by `tools/release.py check`) and `flow install-agents [--target claude|antigravity|codex|all] [--scope project|user] [--dry-run] [--uninstall]` so `npx skills add` installs can register all 4 subagents cleanly.
 - Opt-in bundled `PreToolUse` guard hook (`skills/triplepstack-flow/scripts/guard.py`) and `flow install-hooks [--target claude|antigravity|codex|all] [--scope project|user] [--dry-run] [--uninstall]` protecting `.flow/{proof,findings,baseline}.json` and gating `git push`, `gh pr/issue create`, `gh/glab merge`, `acli jira workitem create`, and `export --go`.
@@ -18,15 +56,46 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Round-2+ review prompts include previously rejected findings (as untrusted context to verify) to reduce review oscillation.
 - `flow doctor` (runtime, git, settings, and optional CLI check), `flow status` (session resumption with current stage, completed gates, open findings, and next stage file), and `flow summary` (session telemetry).
 - Context-scoped Q4 2026 subagents in `agents/`: read-only `triplepstack-reviewer` & `triplepstack-auditor` (`omitClaudeMd: true`, `effort: high`, `maxTurns: 15`), fast read-only `triplepstack-explorer` (`model: haiku`, `effort: low`, `maxTurns: 12`), and worktree-isolated `triplepstack-worker` (`isolation: worktree`, `effort: medium`, `maxTurns: 25`), with single-agent-first orchestration and zero persona/praise slop.
-- Four new version-aware stack flavors with 24 advisory checks (78 total across 11 stacks): **React** (`19.3.1`), **Next.js** (`16.5.2`), **Go** (`1.26`, detected from `go.mod`), and **FastAPI** (`0.168.4`).
+- Four new version-aware stack flavors with 24 advisory checks: **React** (`19.3.1`), **Next.js** (`16.5.2`), **Go** (`1.26`, detected from `go.mod`), and **FastAPI** (`0.168.4`).
 - Immutable `.flow/baseline.json` written by `flow start` to prevent silent downgrades of `kind`, `checks`, `risk`, `size`, `stages`, `base`, or `tickets` in `brief.json`.
 - AAIF `agentskills.io` `license: MIT` and `compatibility:` frontmatter on all three `SKILL.md` files (verified by `tools/release.py check`) and `<untrusted_goal>`/`<untrusted_diff>` XML delimiters in review/audit prompts.
 - Modularized `skills/triplepstack-flow/scripts/flow.py` into focused stdlib modules (`git_ops.py`, `tickets.py`, `review.py`, `gates.py`, `guard.py`, `flow.py`).
 - Parallelized `tests/run.py`, added `ruff` lint and `--dry-run` evals to CI, expanded `evals/tasks/` to 10 tasks (adding multi-file security, concurrency, permission/audit, and N+1 batch-loader tasks), and added `--flow-mode full` to `evals/run_eval.py`.
 - Added Antigravity setup instructions to the Jira and Linear tracker docs.
 
+### Changed
+
+- **Gates trust less.** Every gate needs the signing key and baseline `flow start` sets up. A repro or a break must run the locked test command (it may add arguments that pick tests, no shell syntax), and a repro's output must show tests. A test command in the settings wins over `--check`, and an inline program (`python -c`, `node -e`) is refused as a test command. flow's own review must be of the current code (or the last round's, when the round limit was reached), and the post-review edit check also applies when an audit follows. Audit evidence is a proof run of a real check or a screenshot or recording file, not any file or `ls`. Check runs drop variables that load code into every process (`PYTHONPATH`, `NODE_OPTIONS`, `LD_PRELOAD` and the like).
+- The weakened-test check counts lost assertions per hunk, catches an early `return` anywhere before the first assertion, and flags added `if False:`, swallowed `AssertionError`s and empty `catch {}` blocks; every test change the brief excuses must be named in the PR text.
+- The reviewer CLI gets only its own sign-in variables (no cloud keys, database URLs or other tokens), and flow records which binary ran and why it may be a stand-in.
+- With no risk, review and audit run as one pass (`flow prompt both`) by default; `flow start` says so.
+- **The base, the checks and the reviewers are pinned at `flow start`.** The base commit is kept, so pointing the base branch at the work no longer empties the diff (`flow check` says when the branch moved). Every check the `commands` setting names is locked even when `--check` leaves it out, and a command other than the project's own is named to the user. The reviewer CLIs on PATH are recorded; a review by a different binary, one in a temporary folder or the project, or a small script does not count as flow-run (list an unusual install in the new `trusted_reviewers` setting). The `verified_review` rule now covers the audit of a risky change too.
+- **The PR gate needs `flow verify`.** With locked checks, `flow check pr` needs everything committed and a passing `flow verify` of that commit, kept as a signed proof entry.
+- Inline programs are found however the flags are spelled (`python -Bc`, `-cprint(1)`, `node --eval=`, `bash -ec`, awk programs) for every check kind, `flow perf` and audit citations. An e2e run counts as UI evidence only when it is the locked e2e command or shows test results. A cited screenshot or recording must start with its format's bytes and be made after `flow start`.
+- `flow mutate --max` can only raise the number of breaks, and the gate checks that as many were tried as the setting asks. The mutator also flips unspaced comparisons, `is`/`is not`/`not in`/`!`, and 0/1 constants.
+- Lost assertions are counted per hunk with moved lines matched across hunks; only call-shaped assertions count (`assert_checked = True` is not one), strings are masked, and a table-driven rewrite is excused only by the cases its table lists. Comments are masked for Rust, Java, Kotlin, C#, Swift, Ruby, shell, SQL and the like.
+- A blocker fixed after the last allowed review or audit round is never taken on trust: the gate stops and asks the user to allow one more round.
+- Settings that are whole numbers (`small_lines`, `max_rounds`, `max_parallel`, `pr_words`, `pr_diagrams`) refuse fractions, zero and negatives; state files are written through unique temporary files.
+- GitLab issue bodies go through `glab api -F description=@<file>`, not the command line.
+- Antigravity agents are native: `subagent: true`, Antigravity tool names in `tools` and `disallowedTools`, no model tier it rejects. The root `hooks.json` uses a relative command and Antigravity's tool names; Codex gets its own hook matcher. `flow install-agents --target codex` says the limits there are advice only.
+- The guard judges script files and `python -m` modules by what they contain, reads combined and attached interpreter flags, runner prefixes (`uv run`, `poetry run`, `npx` and the like), awk, and `curl -sd`; it asks before hook configuration changes, denies reads of flow's key folder (also through `Read`, `Grep` and Antigravity's `view_file`), and denies edits to an installed copy of flow from another project.
+- The guard hook is rewritten around a shell tokenizer. It refuses code that loads flow's modules and calls a signing function or swaps one of flow's functions, however it reaches an interpreter (inline, heredoc, here-string, script file, stdin, a pipe, `runpy`, a path named in inline code, or a copy made in the same command), refuses changes to an installed copy of flow's scripts or hooks (a plugin cache or skills folder), asks before edits to the files that register hooks and before decoded text is piped into an interpreter, and follows `cd`, variables, heredocs, `-c`/`eval` and interpreter code, matches `.flow` by glob, protects the signing key, asks before tracker and code-host MCP writes and before edits to `.triplepstack/settings.json`, and covers `NotebookEdit`, `Read` and Antigravity's tool names. The hook and agent installer moved to `installer.py`.
+- The guard reads what earlier commands print into a pipe or a process substitution (`echo ... | bash`, `cat <<EOF | python3`, `bash <(...)`, a script written and run in the same command), denies whole-folder reads and copies of `.git` (where the signing key lives), any import of flow's modules from outside flow, every `open()` write mode and `os.open`, and `cp -t` into an installed copy; it reads `az` with leading options, Antigravity's `mcp_` tool names and connectors named by an id (`CreateIssue`, `MergePullRequest`), and a here-document's question no longer hides a later deny. `TRIPLEPSTACK_ALLOW_REMOTE=1` covers pushes and PRs only, never hook, settings or decoded-code questions.
+- Agents list Antigravity's CLI tool names (`read_file`, `write_file`, `edit_file`) beside its IDE ones, and no subagent may call `call_mcp_tool`. The README and stage files say what each harness enforces, and the explore stage starts scouts on the harness's fast model tier.
+- Agent files installed for Codex and Antigravity carry only `name` and `description` plus a plain read-only or edit-scope line, instead of Claude-only frontmatter. Stage files name the plugin agents as `triplepstack:<agent>`.
+- Review prompts wrap every untrusted section (goal, proof, rejections, repo-local flavors, diff) in tags carrying a random id, and redact secrets (cloud keys, tokens, JWTs, private keys, credentials in URLs) from diffs and compound notes. More secret files (`*.env`, `.envrc`, `.git-credentials`, `kubeconfig`, `*.tfvars`, `*.tfstate`) and agent config files never reach a reviewer.
+- Weakened-test detection also flags early returns, commented-out and self-equal assertions, and `test_changes` entries without a reason. A free-text `done_when` proof no longer counts; it must be a proof run or a file in the project.
+- The A/B eval grades weakened tests the same way for both arms, and the Codex flow arm gets the subagents installed.
+- README and `evals/BENCHMARK.md` say only what the stored result files show; claims from transcripts that were not committed are marked as such.
+- `SKILL.md` descriptions say what each skill is not for. Installing hooks and agents from an `npx skills` install starts with `--dry-run` and the user's yes.
+- Skill descriptions name the exact triggers each skill handles (`triplepstack-flow` no longer says "non-trivial", since it has a small mode).
+- Greenfield and migration save each answer as it comes so an interrupted interview can resume from the map; migration explore subagents receive the old project path and flow entries; finding kinds are defined inline where assigned.
+- Limits in stage files reference their setting (`small_lines`, `max_parallel`, `max_rounds`) instead of hardcoding defaults.
+
 ### Fixed
 
+- Tests close their zip files and process pipes, and the eval tests no longer print. `tests/run.py` splits large test files by class so they run in parallel, and fails a run that prints a `ResourceWarning`.
+- The eval harness no longer takes Claude Code's informational `rate_limit_event` for a refusal, and never names a skill of the machine's own in a report or transcript.
 - `export_snapshot()` in `review.py` now uses a throwaway index + `git checkout-index` instead of `git archive` so `.gitattributes` `export-ignore` rules cannot silently strip `tests/` or source files from external reviewer snapshots.
 - `SECRET_FILE` in `git_ops.py` exempts non-secret template files (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`) while continuing to exclude `.env`, `.env.local`, and private keys.
 - `gate_audit()` in `gates.py` deterministically verifies cited `proof <N>` references in `brief.json` `done_when[].proof` against `.flow/proof.json` (existence, exit 0, non-noop, current tree).
@@ -51,12 +120,9 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - `mig check` rejects `files` patterns pointing outside the old project; `green` and `mig` handle invalid map/export JSON cleanly.
 - Live-eval CI sets `set -euo pipefail` so `| tee` cannot mask failing evals.
 - `tools/release.py check` verifies stack JSON validity, README check counts, `SKILL.md` frontmatter metadata, `scripts/guard.py`, and `evals/triggers.json`.
-
-### Changed
-
-- Skill descriptions name the exact triggers each skill handles (`triplepstack-flow` no longer says "non-trivial", since it has a small mode).
-- Greenfield and migration save each answer as it comes so an interrupted interview can resume from the map; migration explore subagents receive the old project path and flow entries; finding kinds are defined inline where assigned.
-- Limits in stage files reference their setting (`small_lines`, `max_parallel`, `max_rounds`) instead of hardcoding defaults.
+- A failed `flow start` no longer sets the previous work aside before checking its commands.
+- `issues.py` writes through a unique temporary file, so two runs cannot clobber each other's output.
+- The live-eval workflow passes its inputs to the shell as variables instead of pasting them into the script; all actions are pinned to commit SHAs and checkouts do not keep credentials.
 
 ## [0.2.1] - 2026-12-23
 
@@ -141,7 +207,8 @@ The first public version. It was called `prod-flow` before.
 - Live reviews by the three providers, opening a real pull request, and creating real tickets in Jira and Linear.
 - The Dart and Flutter advice comes from the official docs and source code. No Dart or Flutter tool was run.
 
-[Unreleased]: https://github.com/tripleP16/triplepstack/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/tripleP16/triplepstack/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/tripleP16/triplepstack/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/tripleP16/triplepstack/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/tripleP16/triplepstack/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tripleP16/triplepstack/releases/tag/v0.1.0

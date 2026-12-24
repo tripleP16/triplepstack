@@ -1,9 +1,27 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "triplepstack",
+  "displayName": "triplepstack",
+  "version": "0.3.0",
+  "description": "Script-verified SWE delivery, greenfield discovery, and legacy migration skills with isolated subagents and PreToolUse safety hooks.",
+  "logo": "assets/icon.png",
   "author": {
     "name": "tripleP16",
     "url": "https://github.com/tripleP16"
   },
   "homepage": "https://github.com/tripleP16/triplepstack",
-  "repository": "https://github.com/tripleP16/triplepstack"
+  "repository": "https://github.com/tripleP16/triplepstack",
+  "license": "MIT",
+  "keywords": [
+    "sdlc",
+    "code-review",
+    "tdd",
+    "pull-request",
+    "jira",
+    "linear",
+    "github",
+    "migration",
+    "agent-skills",
+    "subagents"
+  ]
 }

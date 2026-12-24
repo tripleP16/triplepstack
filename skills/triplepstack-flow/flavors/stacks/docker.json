@@ -1,0 +1,14 @@
+[
+ {
+  "id": "latest-tag",
+  "files": "Dockerfile *.Dockerfile Dockerfile.*",
+  "bad": "(?im)^FROM\\s+(?:--platform=\\S+\\s+)?[^\\s@]+:latest\\b",
+  "say": "Base image on :latest changes under you. Pin a version, and a digest for production."
+ },
+ {
+  "id": "secret-in-env",
+  "files": "Dockerfile *.Dockerfile Dockerfile.*",
+  "bad": "(?im)^(?:ENV|ARG)\\s+\\w*(?:PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)\\w*",
+  "say": "A secret in ENV or ARG stays in the image layers. Use build secrets (RUN --mount=type=secret) or runtime secrets."
+ }
+]

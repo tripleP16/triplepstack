@@ -1,4 +1,5 @@
 """The versions agree, shared files stay synced, and a release cannot skip a step."""
+
 import json
 import os
 import re
@@ -28,7 +29,7 @@ class Copy(unittest.TestCase):
         log = self.repo / "CHANGELOG.md"
         text = log.read_text()
         start = text.index("## [Unreleased]\n") + len("## [Unreleased]\n")
-        log.write_text(text[:start] + "\n" + text[text.index("\n## [", start) + 1:])
+        log.write_text(text[:start] + "\n" + text[text.index("\n## [", start) + 1 :])
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "t")
         self.git("config", "user.email", "t@example.com")
@@ -97,11 +98,15 @@ class Release(Copy):
         self.edit("CHANGELOG.md", "## [Unreleased]\n", "## [Unreleased]\n\n### Added\n\n- A thing.\n")
         self.assertIn("not committed", self.release("new", "8.0.0").stderr)
         self.save()
-        done = self.release("new", "8.0.0")
+        bare = run(sys.executable, "-B", self.repo / "tools/release.py", "new", "8.0.0", cwd=self.repo, PATH=os.path.dirname(shutil.which("git")))
+        self.assertIn("claude is not installed", bare.stderr)
+        done = self.release("new", "8.0.0", "--skip-validate")
         self.assertEqual(done.returncode, 0, done.stderr)
         for skill in SKILLS:
             self.assertEqual(self.version(skill), "8.0.0")
         self.assertEqual(json.loads((self.repo / ".claude-plugin/plugin.json").read_text())["version"], "8.0.0")
+        self.assertEqual(json.loads((self.repo / "plugin.json").read_text())["version"], "8.0.0")
+        self.assertEqual(json.loads((self.repo / ".claude-plugin/marketplace.json").read_text())["plugins"][0]["version"], "8.0.0")
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("tag", "--points-at", "HEAD"), "v8.0.0")
         self.assertEqual(self.release("notes").stdout.strip(), "### Added\n\n- A thing.")
@@ -116,14 +121,15 @@ class Release(Copy):
         (self.repo / "tests/run.py").write_text("import sys; sys.exit(1)\n")
         self.save()
         before = self.git("rev-parse", "HEAD")
-        self.assertIn("tests fail", self.release("new", "8.0.0").stderr)
+        self.assertIn("tests fail", self.release("new", "8.0.0", "--skip-validate").stderr)
         self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain"), self.git("tag")), (before, "", ""))
 
     def test_package(self):
         (self.repo / "skills/triplepstack-flow/scripts/__pycache__").mkdir()
         (self.repo / "skills/triplepstack-flow/scripts/__pycache__/x.pyc").write_text("x")
         self.assertEqual(self.release("package").returncode, 0)
-        names = zipfile.ZipFile(self.repo / "dist/triplepstack.skill").namelist()
+        with zipfile.ZipFile(self.repo / "dist/triplepstack.skill") as package:
+            names = package.namelist()
         for skill in SKILLS:
             self.assertIn(f"skills/{skill}/SKILL.md", names)
         for agent in ("triplepstack-reviewer", "triplepstack-auditor", "triplepstack-explorer", "triplepstack-worker"):
@@ -134,6 +140,47 @@ class Release(Copy):
         self.assertIn(".claude-plugin/plugin.json", names)
         self.assertIn("hooks/hooks.json", names)
         self.assertFalse([n for n in names if "pycache" in n])
+        self.assertIn("assets/icon.png", names)
+        for ci in ("github-flow-verify.yml", "gitlab-flow-verify.yml"):
+            self.assertIn(f"skills/triplepstack-flow/assets/ci/{ci}", names)
+        # The package works once unpacked: each skill's script runs from the unpacked copy in a fresh project.
+        unpacked, project = Path(self.tmp.name) / "unpacked", Path(self.tmp.name) / "project"
+        with zipfile.ZipFile(self.repo / "dist/triplepstack.skill") as package:
+            package.extractall(unpacked)
+        project.mkdir()
+        run("git", "init", "-q", cwd=project)
+        for script, args in (
+            ("triplepstack-flow/scripts/flow.py", ("settings",)),
+            ("triplepstack-flow/scripts/flow.py", ("detect",)),
+            ("triplepstack-greenfield/scripts/green.py", ("--help",)),
+            ("triplepstack-migration/scripts/mig.py", ("--help",)),
+        ):
+            done = run(sys.executable, "-B", unpacked / "skills" / script, *args, cwd=project)
+            self.assertEqual(done.returncode, 0, f"{script} {args}: {done.stderr}")
+        self.assertIn("host flavor:", run(sys.executable, "-B", unpacked / "skills/triplepstack-flow/scripts/flow.py", "detect", cwd=project).stdout)
+        # The same files give the same bytes, and the checksum file names the package.
+        first = (self.repo / "dist/SHA256SUMS").read_text()
+        self.assertRegex(first, r"^[0-9a-f]{64}  triplepstack\.skill\n[0-9a-f]{64}  triplepstack\.cdx\.json\n$")
+        bom = json.loads((self.repo / "dist/triplepstack.cdx.json").read_text())
+        self.assertEqual((bom["bomFormat"], bom["specVersion"], bom["components"]), ("CycloneDX", "1.6", []))
+        self.assertEqual(bom["metadata"]["component"]["hashes"][0]["content"], first.split()[0], "the bill names the package it describes")
+        (self.repo / "skills/triplepstack-flow/SKILL.md").touch()
+        self.assertEqual(self.release("package").returncode, 0)
+        self.assertEqual((self.repo / "dist/SHA256SUMS").read_text(), first)
+        # Files git does not track never ship.
+        (self.repo / "skills/triplepstack-flow/scratch.txt").write_text("local\n")
+        self.release("package")
+        with zipfile.ZipFile(self.repo / "dist/triplepstack.skill") as package:
+            self.assertNotIn("skills/triplepstack-flow/scratch.txt", package.namelist())
+
+    def test_manifests_agree(self):
+        self.edit("plugin.json", '"$schema"', '"schema"')
+        self.edit(".claude-plugin/marketplace.json", f'"version": "{self.version()}"', '"version": "0.0.1"')
+        out = self.release("check").stdout
+        self.assertIn("plugin.json is missing $schema", out)
+        self.assertIn("must list triplepstack at version", out)
+        (self.repo / "assets/icon.png").unlink()
+        self.assertIn("names no icon file that exists", self.release("check").stdout)
 
     def test_q4_2026_agents_and_npx_only(self):
         self.assertFalse((self.repo / "install.sh").exists())
@@ -150,8 +197,13 @@ class Release(Copy):
                 self.assertIn("omitClaudeMd: true", fm)
                 self.assertIn("effort: high", fm)
             else:
-                self.assertIn("model: haiku", fm)
                 self.assertIn("effort: low", fm)
+            # one file loads in both harnesses: Claude's tool names and Antigravity's, no model tier only one knows
+            self.assertNotIn("model:", fm)
+            for tool in ("Read", "view_file", "read_file", "grep_search"):
+                self.assertIn(f"  - {tool}\n", fm + "\n")
+            for tool in ("Bash", "run_command", "write_to_file", "write_file", "edit_file", "call_mcp_tool"):
+                self.assertIn(f"  - {tool}\n", fm.split("disallowedTools:")[1] + "\n")
         worker = (self.repo / "agents/triplepstack-worker.md").read_text(encoding="utf-8")
         whead = re.match(r"---\n(.*?)\n---", worker, re.S)
         self.assertIsNotNone(whead)

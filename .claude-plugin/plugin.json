@@ -1,6 +1,7 @@
 {
   "name": "triplepstack",
-  "version": "0.2.1",
+  "displayName": "triplepstack",
+  "version": "0.3.0",
   "description": "Script-verified SWE delivery, greenfield discovery, and legacy migration skills with isolated subagents and PreToolUse safety hooks.",
   "author": {
     "name": "tripleP16",
@@ -9,6 +10,19 @@
   "homepage": "https://github.com/tripleP16/triplepstack",
   "repository": "https://github.com/tripleP16/triplepstack",
   "license": "MIT",
+  "keywords": [
+    "sdlc",
+    "code-review",
+    "tdd",
+    "pull-request",
+    "jira",
+    "linear",
+    "github",
+    "migration",
+    "agent-skills",
+    "subagents"
+  ],
+  "icon": "./assets/icon.png",
   "skills": "./skills/",
   "agents": [
     "./agents/triplepstack-reviewer.md",
@@ -16,5 +30,22 @@
     "./agents/triplepstack-explorer.md",
     "./agents/triplepstack-worker.md"
   ],
-  "hooks": "./hooks/hooks.json"
+  "hooks": "./hooks/hooks.json",
+  "network": {
+    "hosts": [
+      "github.com",
+      "api.github.com",
+      "gitlab.com",
+      "*.atlassian.net",
+      "api.anthropic.com",
+      "api.openai.com",
+      "api.bitbucket.org",
+      "dev.azure.com",
+      "*.visualstudio.com",
+      "mcp.linear.app",
+      "mcp.atlassian.com",
+      "generativelanguage.googleapis.com",
+      "*.googleapis.com"
+    ]
+  }
 }

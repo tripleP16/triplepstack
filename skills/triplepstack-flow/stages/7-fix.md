@@ -5,7 +5,7 @@
 3. Fix the cause, in the smallest way. A fix that grows into new work goes back to the user.
 4. Record every decision through the CLI:
    `flow mark <ID> <fixed|rejected|skipped> --note "<how it was proven>"`
-   Mark a finding fixed after the change is made and proven, not before: the script records the code as it is then.
+   Mark a finding fixed after the change is made and proven, not before: the script refuses while the cited file is unchanged since the report. If the fix lives in another file, name it with `--where <path>`. A rejected blocker or hard finding needs a `file:line` in the note.
 5. Run stage 5 again if it is part of this run.
 6. If you fixed a `blocker` or `hard` finding, run one more review round on the changed code (a fresh subagent with a new `flow prompt review`, or the external provider that found it via `flow review <name>`).
 

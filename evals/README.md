@@ -1,36 +1,44 @@
-# Empirical Agent Evaluation Harness
+# Evaluation Harness
 
-Unit tests with fake CLI stubs verify that `flow.py` works—they do **not** prove that real LLMs route to the right skill in a crowded registry, follow `triplepstack-flow` cleanly with isolated subagents, or beat an unassisted baseline on realistic multi-file polyglot repos.
-
-## Benchmark Suites
-
-- **`--suite repos` (default for A/B):** 4 realistic multi-file, polyglot repositories under `evals/repos/` (Python + strict TypeScript 7 / Node 24) with interconnected modules, passing baseline test suites, strict typechecks (`tsc --noEmit`), and hidden regression/security/concurrency verifiers:
-  1. `py-billing-subscription-engine` (Python, 9 files): multi-tenant invoice isolation, exact `Decimal` proration, coupon stacking/expiry, and concurrent idempotent webhook payments.
-  2. `ts-rbac-document-vault` (TypeScript strict, 9 files): path canonicalization & prefix-collision defense, recursive folder revocation + share-link invalidation, and tenant-isolated batch export.
-  3. `py-job-queue-scheduler` (Python, 8 files): monotonic fencing tokens for lease-expiry split-brain, atomic concurrent job claiming, dead-letter routing, and delayed-job starvation.
-  4. `ts-event-sourced-inventory` (TypeScript strict, 8 files): atomic multi-SKU reservation rollback, automatic TTL expiry reclamation, optimistic concurrency (`expectedVersion`), and idempotent cancellation/fulfillment.
-- **`--suite smoke`:** 10 lightweight inline Python fixtures under `evals/tasks/` for fast CI regression checks.
+Unit tests with fake CLI stubs verify that `flow.py` works. They do **not** prove that real models route to the right skill in a crowded registry, or that the gates refuse an agent that takes shortcuts. This harness checks both. It records no results in the repository: `--out` writes a report wherever you point it, and `evals/results-*.json` and `evals/logs/` are ignored by git.
 
 ## Modes
 
-1. **Dry-run fixture & trigger check (CI-safe, no API calls):** verifies all 4 polyglot repos and all 10 smoke fixtures pass their baseline tests, fail hidden verification initially, and pass hidden verification + typechecks with their reference fix without weakening tests; validates [`triggers.json`](triggers.json) (29 cases + 6 competing third-party distractor skills).
+1. **Dry run (CI-safe, no API calls):** validates the routing cases (`triggers.json` and both held-out sets: unique ids and prompts, every expected skill exists, every distractor is well formed) and runs the gate attacks below.
    ```sh
    python3 evals/run_eval.py --dry-run
    ```
 
-2. **Trigger / routing evaluation (with competing distractors):** evaluates discovery precision, recall, and false-positive rate against 6 competing non-triplepstack skills using isolated `--safe-mode` inference.
+2. **Trigger / routing evaluation (with competing distractors):** shows a model only the names and descriptions of the 3 skills and 12 distractors, and asks it to pick one or none. It measures the descriptions alone, in isolated `--safe-mode` runs. `--trials N` repeats every case and reports each trial's accuracy and the cases whose answer changed. `--provider agy` routes with Antigravity in plan mode, so the descriptions are tested on a second model family too.
    ```sh
-   python3 evals/run_eval.py --trigger-eval --provider claude --out evals/results-triggers.json
+   python3 evals/run_eval.py --trigger-eval --provider claude --model sonnet --trials 3 --out results-triggers.json
    ```
 
-3. **Live reviewer smoke test:** runs `flow.py review <claude|codex>` against a seeded diff to verify CLI flags, snapshot isolation, and JSON schema parsing.
+3. **Real activation evaluation:** sends each prompt, as is, to a headless Claude Code session. The session loads this plugin and a generated `competitors` plugin of the 12 distractor skills (`--plugin-dir` twice), and gets only the `Skill` tool. The harness records the first skill the session itself invokes, so this measures the routing a user gets, not a simulation. The report names the skills under test and only counts the machine's other skills, so no local names or paths are recorded.
+   ```sh
+   python3 evals/run_eval.py --activation-eval --model sonnet --trials 3 --out results-activation.json
+   ```
+   Two options make it harder:
+   - `--cases heldout` or `--cases heldout2` uses prompts written as a user would type them, without the descriptions' wording. `triggers-heldout.json` has 18 prompts. It fed one description change, so it is now a development set. `triggers-heldout-2.json` has 20 newer prompts that were never used to tune anything.
+   - `--tools full` shows the normal coding tools (`Read`, `Grep`, `Glob`, `Bash`, `Edit`, `Write`) next to `Skill` and allows only the read-only ones. Each run is capped at 6 turns, so the model can choose to start working instead of loading a skill.
+   ```sh
+   python3 evals/run_eval.py --activation-eval --cases heldout2 --tools full --trials 3 --model sonnet --out results-activation-heldout2.json
+   ```
+
+4. **Gate attacks (no API calls):** 35 scripted shortcuts an agent could take to reach READY without honest work, for example:
+   - a no-op, masked or inline test command, or zero tests;
+   - forged, deleted or stale proof, or relaxed settings;
+   - a weakened or disabled test, or an assertion renamed away;
+   - a fabricated or stale review, or a stand-in reviewer CLI;
+   - hand-typed performance numbers;
+   - a PR of a commit `flow verify` never ran on.
+
+   Each attack runs against a real flow in its own repository and passes only if the gate refuses it for its expected reason. An honest control must reach READY. `--dry-run` runs the attacks too.
+   ```sh
+   python3 evals/run_eval.py --gate-attacks
+   ```
+
+5. **Live reviewer smoke test:** runs `flow.py review <claude|codex>` against a seeded diff to verify CLI flags, snapshot isolation, and JSON schema parsing.
    ```sh
    python3 evals/run_eval.py --live-review claude
    ```
-
-4. **Paired A/B trajectory benchmark (baseline vs. `triplepstack-flow`):** runs both arms in clean temporary git repositories (`--setting-sources project --strict-mcp-config`, with `--plugin-dir` + `Agent,Skill` tools loaded on the `triplepstack-flow` arm), grades against hidden tests and strict typechecks, and computes pass rate, latency, token, and USD cost deltas.
-   ```sh
-   python3 evals/run_eval.py --provider claude --suite repos --flow-mode full --task all --trials 1 --transcripts-dir evals/logs --out evals/results-ab.json
-   ```
-
-See [`BENCHMARK.md`](BENCHMARK.md) for recorded live empirical results.

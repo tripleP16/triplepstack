@@ -1,0 +1,20 @@
+[
+ {
+  "id": "task-result",
+  "files": "*.cs",
+  "bad": "\\.(?:Result\\b(?!\\s*=)|Wait\\(\\)|GetAwaiter\\(\\)\\.GetResult\\(\\))",
+  "say": "Blocks on a task and can deadlock. Await it instead."
+ },
+ {
+  "id": "async-void",
+  "files": "*.cs",
+  "bad": "\\basync\\s+void\\s+(?!On[A-Z]\\w*\\s*\\(object)\\w+\\s*\\(",
+  "say": "async void cannot be awaited and its exceptions crash the process. Return Task."
+ },
+ {
+  "id": "sql-raw-interpolated",
+  "files": "*.cs",
+  "bad": "\\b(?:FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync)\\(\\s*\\$\"|\\b(?:FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync)\\([^)\\n]*\"\\s*\\+",
+  "say": "Raw SQL with interpolated values is injectable. Use FromSql/ExecuteSql with an interpolated string, which parameterizes it."
+ }
+]
