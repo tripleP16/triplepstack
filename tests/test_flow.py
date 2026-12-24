@@ -249,6 +249,11 @@ class Proof(Base):
         # Locking a command that runs no tests does not help either.
         self.brief(commands={"test": "ls -la"})
         self.no("proof", "shows no test results")
+        # A runner that fails because it collected nothing (unittest on Python 3.12+, pytest exit 5) is named as such too.
+        (self.r / "notests.py").write_text("print('Ran 0 tests in 0.000s')\nprint()\nprint('NO TESTS RAN')\nraise SystemExit(5)\n")
+        self.flow("run", "--kind", "test", "--", "python3", "notests.py")
+        self.brief(commands={"test": "python3 notests.py"})
+        self.no("proof", "failed and shows no test results")
 
     def test_swallowed_failures_and_pipes(self):
         self.brief(commands={"test": "sh run.sh"})

@@ -675,6 +675,12 @@ def gate_proof(root):
                 if other
                 else f"no recorded {kind} run of '{command}'"
             )
+        elif run["exit"] and kind == "test" and run.get("setup_error") and run.get("shows_tests") is False:
+            # Runners now fail when they collect nothing (unittest on Python 3.12+ and pytest exit 5), so say that, not just "failed".
+            problems.append(
+                f"the test run (proof {run['n']}) failed and shows no test results: the runner found no tests, or the code did not load. "
+                "Lock the real test command, or fix what stops the tests from loading"
+            )
         elif run["exit"]:
             problems.append(f"{kind} failed (proof {run['n']})")
         elif run["tree"] != tree:
