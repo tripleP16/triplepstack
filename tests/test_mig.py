@@ -250,6 +250,30 @@ class Mig(unittest.TestCase):
             self.assertTrue(m.SECRET.search(x), x)
         for x in ("if (password.length < 8)", "token = req.headers.token", "const url = 'https://a.b/c'", "secret == ''"):
             self.assertFalse(m.SECRET.search(x), x)
+        # Every token shape the flow skill redacts is refused in a migration quote too.
+        sys.path.insert(0, str(SKILL.parent / "triplepstack-flow/scripts"))
+        import git_ops
+
+        for token in (
+            "ghp_" + "a" * 36,
+            "github_pat_" + "a" * 30,
+            "glpat-" + "a" * 20,
+            "xoxb-" + "1" * 20,
+            "sk-ant-" + "a" * 30,
+            "AIza" + "a" * 35,
+            "ya29." + "a" * 30,
+            "Authorization: Bearer " + "a" * 30,
+            "eyJ" + "a" * 20 + "." + "b" * 20 + "." + "c" * 20,
+            "ASIA" + "A" * 16,
+            "whsec_" + "a" * 24,
+            "lin_api_" + "a" * 30,
+            "ATATT" + "a" * 30,
+            "npm_" + "a" * 36,
+            "pypi-" + "a" * 40,
+            "hf_" + "a" * 34,
+        ):
+            self.assertTrue(git_ops.SECRET_TEXT.search(token), token)
+            self.assertTrue(m.SECRET.search(f"const key = {token}"), token)
 
     def test_findings(self):
         P = ("F1",)

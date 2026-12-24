@@ -664,6 +664,23 @@ PUBLISH = {
 HTTP_CLIENTS = {"curl", "wget", "http", "https", "xh", "xhs"}
 HTTP_DATA = re.compile(r"^(?:-d|-F|-T|--data(?:-\w+)?|--json|--form(?:-string)?|--upload-file|--post-data|--post-file|--body-data|--body-file)(?:=|$)")
 LOCAL_URL = re.compile(r"^(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|[\w.-]+\.localhost)(?::\d+)?(?:[/?#]|$)", re.I)
+
+
+def standing_yes_covers(action, words):
+    """Whether TRIPLEPSTACK_ALLOW_REMOTE=1, the user's standing yes for delivery work, covers this remote action: a
+    plain push, a PR, MR or issue change, a tracker export. Publishing, deploying, infrastructure, raw API writes,
+    deleting and rewriting history always ask."""
+    args = words[1:]
+    if action == "git push":
+        rewrites = {"-f", "--force", "--force-with-lease", "--force-if-includes", "-d", "--delete", "--mirror", "--prune", "--all", "--tags"}
+        return not any(a in rewrites or a.startswith(("--force", "+")) or (":" in a and a.split(":", 1)[0] == "") for a in args)
+    if action.endswith((" delete", " transfer", " archive")):
+        return False
+    if action.startswith(("gh pr ", "gh issue ", "glab mr ", "glab issue ", "acli jira ", "az boards ", "az repos pr ")):
+        return True
+    return action.endswith("export --go")
+
+
 AZ_GROUPS = {"repos", "boards", "pipelines", "devops", "artifacts"}
 AZ_WRITES = {"create", "update", "delete", "set-vote", "add", "remove", "run", "complete", "abandon", "reactivate", "queue", "publish", "import", "set"}
 
@@ -1314,8 +1331,15 @@ def judge_shell(command, cwd="", depth=0):
                 return deny
             verdicts += found_any
         action = remote_action(plain)
-        if action:
+        if action and standing_yes_covers(action, plain):
             verdicts.append(("ask", f"{action}: this changes something other people see or a remote system. Confirm explicitly before running."))
+        elif action:
+            verdicts.append(
+                (
+                    "ask",
+                    f"{action}: this publishes, deploys, deletes or rewrites something remote, or restarts the work; no standing yes covers it. Confirm explicitly before running.",
+                )
+            )
     deny = next((v for v in verdicts if v[0] == "deny"), None)
     # A question about hooks, settings or decoded code comes before one about a push, which a standing yes may cover.
     return deny or next((v for v in verdicts if "other people see" not in v[1]), verdicts[0] if verdicts else None)

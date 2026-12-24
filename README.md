@@ -66,6 +66,19 @@ Use the same `--target` for both, so each harness that gets the guard gets the s
 
 Pass `--scope user` to install globally, `--target claude|antigravity|codex|all`, or `--uninstall` to remove cleanly.
 
+### Option 3: A checked release archive
+
+Each GitHub release carries `triplepstack.skill` (a zip of the plugin: skills, subagents, hooks and manifests), its CycloneDX bill of materials `triplepstack.cdx.json`, `SHA256SUMS`, and a signed build provenance attestation for all three. To install a release you have checked:
+
+```sh
+gh release download v0.3.0 --repo tripleP16/triplepstack
+shasum -a 256 -c SHA256SUMS      # sha256sum -c SHA256SUMS on Linux
+gh attestation verify triplepstack.skill --repo tripleP16/triplepstack
+unzip -q triplepstack.skill -d triplepstack
+```
+
+Then load the folder as a native plugin (Option 1): `claude --plugin-dir ./triplepstack`, or place it where Antigravity reads plugins. To rebuild the zip yourself, run `python3 tools/release.py package` on the tagged commit and compare it with `SHA256SUMS`.
+
 What each harness enforces differs. Claude Code enforces each subagent's tool list, `omitClaudeMd` and the worker's worktree. Antigravity enforces the tool list (its IDE and CLI tool names both, with MCP calls denied to every subagent) but has no worktree isolation or `omitClaudeMd`. Codex has no per-agent limits, so the installed agents state theirs as advice. On Antigravity and Codex, run the reviewer and auditor through `flow review <cli>` (a read-only, sandboxed CLI on an isolated snapshot) and give each worker a worktree from `flow worktree create`.
 
 For optional cross-provider code reviews, install and sign in to `claude`, `codex` or `agy` (Antigravity). For pull requests, install `gh` (GitHub), `glab` (GitLab) or `az` with its `azure-devops` extension (Azure DevOps); Bitbucket goes through its API or a connector. For tickets, a tracker connector or `gh`, `glab` or `acli`. Run `flow doctor` to verify your local environment.

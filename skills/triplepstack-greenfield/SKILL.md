@@ -2,7 +2,7 @@
 name: triplepstack-greenfield
 description: Product discovery interview that turns a new product idea or rough notes into confirmed user flows, testable user stories, and Jira, Linear, GitHub, GitLab or Azure Boards issues. Use when starting a greenfield project, scoping a first version or MVP, or drafting a product's first user stories. Not for features in an existing product (triplepstack-flow) or ranking a backlog that already exists.
 license: MIT
-compatibility: Requires Python 3.9+ (optional git, gh, glab, acli, or tracker MCP for export).
+compatibility: Requires Python 3.9+ (optional git, gh, glab, az, acli, or tracker MCP for export).
 metadata:
   version: "0.3.0"
 ---

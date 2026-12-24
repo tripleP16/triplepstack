@@ -402,7 +402,29 @@ class RedTeam(unittest.TestCase):
             os.environ["TRIPLEPSTACK_ALLOW_REMOTE"] = "1"
             try:
                 self.assertEqual(run("git push; echo '{}' > .claude/settings.local.json"), "ask")
-                self.assertEqual(run("git push origin work"), "allow")
+                for covered in ("git push origin work", "git push -u origin HEAD:feat", "gh pr create --draft --title t", "glab mr note 7 -m ok"):
+                    with self.subTest(covered=covered):
+                        self.assertEqual(run(covered), "allow")
+                # ...nor publishing, deploying, infrastructure, raw API writes, deleting, rewriting history or a restart
+                for always in (
+                    "git push --force origin main",
+                    "git push -f",
+                    "git push origin +main",
+                    "git push origin :old-branch",
+                    "git push --delete origin old",
+                    "git push --mirror",
+                    "npm publish",
+                    "docker push registry/app:1",
+                    "terraform destroy -auto-approve",
+                    "kubectl delete pod web-1",
+                    "gh repo delete a/b --yes",
+                    "gh release create v1.0",
+                    "gh api -X DELETE repos/a/b",
+                    "curl -d @data.json https://example.com/hook",
+                    "python3 skills/triplepstack-flow/scripts/flow.py start --goal g --restart",
+                ):
+                    with self.subTest(always=always):
+                        self.assertEqual(run(always), "ask")
             finally:
                 del os.environ["TRIPLEPSTACK_ALLOW_REMOTE"]
 

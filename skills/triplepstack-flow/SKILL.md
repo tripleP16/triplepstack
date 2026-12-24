@@ -1,6 +1,6 @@
 ---
 name: triplepstack-flow
-description: Script-verified delivery flow from a request or a Jira, Linear, GitHub, GitLab or Azure Boards ticket to a proven, reviewed draft PR or merge request. Use when implementing a ticket, shipping a code change to a PR, fixing a bug test-first, fixing an incident or security advisory in code, planning a change before any code is written (how it would work, with its risks), or getting an independent review of a branch before merge that changes nothing. Not for writing only a PR description or commit message, explaining code, bumping dependencies, new-product discovery (triplepstack-greenfield) or auditing a legacy codebase before a rewrite (triplepstack-migration).
+description: Script-verified delivery flow from a request or a Jira, Linear, GitHub, GitLab or Azure Boards ticket to a proven, reviewed draft PR or merge request. Use when implementing a ticket, shipping a code change to a PR, fixing a bug test-first, fixing an incident or security advisory in code, planning a change before any code is written (how it would work, with its risks), fixing review comments or failing CI on an open PR, or getting an independent review of a branch before merge that changes nothing. Not for writing only a PR description or commit message, explaining code, bumping dependencies, new-product discovery (triplepstack-greenfield) or auditing a legacy codebase before a rewrite (triplepstack-migration).
 license: MIT
 compatibility: Requires git and Python 3.9+ (optional gh, glab, az, acli, claude, codex, agy, or tracker MCP).
 metadata:
@@ -32,6 +32,7 @@ For a new piece of work, run `flow start` exactly once: it moves everything alre
 | debug, or "why does this fail" | `--mode debug --kind bug`: explore, implement, proof |
 | plan, or explore | `--mode plan`: explore, refine, plan |
 | review | `--mode review`: only reports, changes nothing |
+| review comments or failing CI on an open PR | the branch's flow if it is still there, else `--mode small`; then `flow pr-feedback` (`stages/9-pr.md`, step 2) |
 | other steps, "skip audit", "from proof on" | `--stages proof,review,pr`, with exactly the ones they want |
 | an incident, a broken release, or a security advisory (CVE, GHSA) | open `references/post-merge.md` first, then `--mode full --kind bug --risk security` for an advisory |
 

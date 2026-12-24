@@ -228,6 +228,9 @@ class InstallHooks(unittest.TestCase):
             repo = self.make_repo(tmp)
             dry = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--target", "all", "--dry-run"], cwd=repo, capture_output=True, text=True)
             self.assertEqual(dry.returncode, 0, dry.stderr)
+            # with no --target it installs for every harness, as install-hooks does, so no harness gets hooks but no agents
+            plain = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--dry-run"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(plain.stdout, dry.stdout)
             self.assertIn("would install 4 claude subagent(s)", dry.stdout)
             self.assertFalse((repo / ".claude/agents").exists())
 

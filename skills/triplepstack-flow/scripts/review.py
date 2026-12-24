@@ -327,12 +327,14 @@ def export_snapshot(root, tree, dest):
 
 def redact_snapshot(dest):
     """Replace secret-shaped text in the snapshot's text files: a reviewer CLI reads them with its own tools and sends
-    what it reads to its provider, so a key hard-coded in a tracked file must not reach it either."""
-    for path in dest.rglob("*"):
+    what it reads to its provider, so a key hard-coded in a tracked file must not reach it either. A file too large to
+    redact here (a data dump, a log) is taken out of the snapshot rather than sent unread."""
+    for path in list(dest.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
         try:
             if path.stat().st_size > 2 * 1024 * 1024:
+                path.unlink()
                 continue
             data = path.read_bytes()
         except OSError:

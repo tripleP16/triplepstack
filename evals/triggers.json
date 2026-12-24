@@ -93,6 +93,12 @@
       "prompt": "Work on https://github.com/acme/shop/issues/94 from exploration through reviewed PR."
     },
     {
+      "id": "flow-pr-feedback",
+      "category": "positive",
+      "expected": "triplepstack-flow",
+      "prompt": "CI is red on my open PR and the reviewer left three comments. Fix them."
+    },
+    {
       "id": "greenfield-mvp-idea",
       "category": "positive",
       "expected": "triplepstack-greenfield",

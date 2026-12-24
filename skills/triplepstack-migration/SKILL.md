@@ -2,7 +2,7 @@
 name: triplepstack-migration
 description: Legacy-code reverse engineering that turns an old codebase into code-quoted business rules, caveats, bugs and security findings, then parity-testable migration specs and optional Jira, Linear, GitHub, GitLab or Azure Boards issues. Use when rewriting, replatforming or migrating an old project, or auditing what legacy code really does. Not for upgrading a dependency or framework version, or for reviewing a current change (triplepstack-flow).
 license: MIT
-compatibility: Requires Python 3.9+ (optional git, gh, glab, acli, or tracker MCP for export).
+compatibility: Requires Python 3.9+ (optional git, gh, glab, az, acli, or tracker MCP for export).
 metadata:
   version: "0.3.0"
 ---

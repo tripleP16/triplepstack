@@ -1622,6 +1622,9 @@ class Hardening(Base):
             " -s /tmp/fake",  # a second start folder
             " -p '*.txt'",  # another file pattern
             " -p evil_plugin",  # pytest would load it as a plugin
+            " -p ../elsewhere/test_x.py",  # a file pattern that leaves the project
+            " -t /tmp",  # unittest's top-level folder outside the project
+            " -t ..",
             " /tmp/fake_test.py",
             " ../elsewhere/test_x.py",
             " -c /tmp/evil.ini",
@@ -1958,6 +1961,15 @@ class Hardening(Base):
         self.assertTrue(result["verified"])
         self.assertEqual([(c["kind"], c["exit"], c["problems"]) for c in result["checks"]], [("test", 0, [])])
         self.assertIn("--json cannot write inside .flow", self.flow("verify", "--json", ".flow/x.json").stderr)
+        # In CI the branch under review cannot swap its checks for one that always passes: they come from the base.
+        base = sh("git rev-parse HEAD", self.r).stdout.strip()
+        (self.r / ".triplepstack/settings.json").write_text(json.dumps({"commands": {"test": "git log --oneline -1"}}))
+        sh("git commit -qam swap", self.r)
+        r = self.flow("verify", "--settings-from", base)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("checks from", r.stdout)
+        self.assertIn(f"test: {TEST_CMD}", r.stdout)
+        self.assertIn("no trusted checks", self.flow("verify", "--settings-from", "no-such-branch").stderr)
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"commands": {"test": TEST_CMD + " || true"}}))
         sh("git commit -qam weak", self.r)
         self.assertRegex(self.flow("verify").stderr, "does nothing|can hide a failure")

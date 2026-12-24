@@ -364,9 +364,13 @@ def picks_tests(extra):
     names, or the options above. No shell syntax, no path outside the project, no option that changes the runner."""
     waiting_for_value = ""  # the option whose value comes next
 
+    def leaves_project(path):
+        return path.startswith(("/", "~", "\\")) or bool(re.match(r"[A-Za-z]:[\\/]", path)) or ".." in re.split(r"[\\/]", path)
+
     def value_ok(option, value):
+        # '-t' is unittest's top-level folder and '-p' a file pattern: neither may point outside the project
         shape = SELECT_VALUE.get(option)
-        return not value.startswith("-") and (shape is None or bool(shape.fullmatch(value)))
+        return not value.startswith("-") and not leaves_project(value) and (shape is None or bool(shape.fullmatch(value)))
 
     for token in extra:
         if re.search(r"[;&|<>`\n]|\$\(", token):
@@ -386,8 +390,7 @@ def picks_tests(extra):
             if token in SELECT_BARE:
                 continue
             return False
-        path = token.split("::", 1)[0]
-        if path.startswith(("/", "~", "\\")) or re.match(r"[A-Za-z]:[\\/]", path) or ".." in re.split(r"[\\/]", path):
+        if leaves_project(token.split("::", 1)[0]):
             return False
     return not waiting_for_value
 
@@ -1467,6 +1470,17 @@ def cmd_verify(args):
     user, a reviewer or CI can check the claim without trusting any file flow wrote."""
     root = repo_root()
     cfg = settings(root)
+    trusted = getattr(args, "settings_from", "")
+    if trusted:
+        # CI on a pull request: the branch under review may have weakened its own checks, so take them from the base
+        text = git("show", f"{trusted}:.triplepstack/settings.json", cwd=root, check=False)
+        if not text:
+            die(f"{trusted} has no .triplepstack/settings.json, so there are no trusted checks to rerun (is that commit fetched?)")
+        with tempfile.TemporaryDirectory(prefix="flow-settings-") as copy:
+            (Path(copy) / ".triplepstack").mkdir()
+            (Path(copy) / ".triplepstack/settings.json").write_text(text + "\n", encoding="utf-8")
+            cfg = settings(Path(copy))
+        print(f"checks from {trusted}'s .triplepstack/settings.json, not this commit's")
     commands = verify_commands(root, cfg)
     if args.kind:
         commands = {k: v for k, v in commands.items() if k in args.kind}

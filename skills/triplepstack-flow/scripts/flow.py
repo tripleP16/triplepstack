@@ -783,7 +783,7 @@ def main():
     hooks.add_argument("--uninstall", action="store_true", help="remove triplepstack guard hook entries")
     hooks.set_defaults(run=cmd_install_hooks)
     agents_cmd = commands.add_parser("install-agents", help="install or remove the 4 bundled triplepstack subagent definitions")
-    agents_cmd.add_argument("--target", choices=("claude", "antigravity", "codex", "all"), default="claude")
+    agents_cmd.add_argument("--target", choices=("claude", "antigravity", "codex", "all"), default="all")
     agents_cmd.add_argument("--scope", choices=("project", "user"), default="project")
     agents_cmd.add_argument("--dry-run", action="store_true", help="preview subagent installs without writing files")
     agents_cmd.add_argument("--uninstall", action="store_true", help="remove triplepstack subagent files")
@@ -822,7 +822,9 @@ def main():
     start.add_argument("--restart", action="store_true", help="set an unfinished flow on this branch aside. Only with the user's yes")
     start.set_defaults(run=cmd_start)
     run = commands.add_parser("run", help="run a command and record the real result")
-    run.add_argument("--kind", required=True, help="lint, types, test, build, security, e2e, perf-before, perf-after, mutation (a bug repro: flow repro)")
+    run.add_argument(
+        "--kind", required=True, help="lint, types, test, build, security, e2e, migration, perf-before, perf-after, mutation (a bug repro: flow repro)"
+    )
     run.add_argument("--value", type=float, help="measured number for a perf run")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--tail", type=int, default=30, help="lines of output to show")
@@ -848,6 +850,12 @@ def main():
     verify.add_argument("--timeout", type=int, default=1800)
     verify.add_argument("--tail", type=int, default=30, help="lines of output to show for a failed check")
     verify.add_argument("--json", default="", metavar="FILE", help="also write the result as JSON to FILE, for CI to keep or read")
+    verify.add_argument(
+        "--settings-from",
+        default="",
+        metavar="REF",
+        help="take the checks from .triplepstack/settings.json at this commit (the base branch in CI), not the one under review",
+    )
     verify.set_defaults(run=cmd_verify)
     mutate = commands.add_parser("mutate", help="break the changed lines one at a time and check the locked tests catch each break")
     mutate.add_argument("--max", type=int, default=0, help="most breaks to try (default: the 'mutants' setting)")

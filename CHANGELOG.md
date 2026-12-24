@@ -20,6 +20,10 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - A reviewer CLI that is a `#!` script outside the folders package managers install into counts as a possible stand-in at any size, and so does a real one whose base URL or proxy points at this machine or whose settings folder is in a temporary folder or the project. Antigravity reviews get only Gemini and Vertex sign-in variables, not gcloud's SDK settings or other Google tokens.
 - The repro journal lives in git's private folder, not `.flow/restore`; one left in the old place is still restored.
 - CI templates refuse a `TRIPLEPSTACK_REF` that is not a full 40-character commit and check the checkout matches it.
+- `flow verify --settings-from <ref>` takes the checks from `.triplepstack/settings.json` at another commit, and both CI templates use the base branch's, so a pull request cannot weaken the checks it is judged by.
+- Test-picking options cannot point outside the project either (`-p ../x.py`, unittest's `-t /tmp`).
+- `TRIPLEPSTACK_ALLOW_REMOTE=1` covers plain pushes, PR, MR and issue changes and tracker exports only. Force pushes, branch deletes, publishing, deploys, infrastructure changes, raw API writes, repository deletes and `flow start --restart` always ask.
+- A file too large to redact (over 2 MB) is taken out of the reviewer's snapshot instead of being sent unread. The migration skill refuses quotes holding any of the token shapes the flow skill redacts.
 
 ### Fixed
 
@@ -38,6 +42,9 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Flutter widgets and screens, SwiftUI views, Jetpack Compose screens and Android layouts count as UI files, so a change to one needs a screenshot, recording or passing e2e run like a web page does.
 - Migration explores one or two small flows itself rather than starting subagents; greenfield and migration have anti-rationalization tables like flow's.
 - CI and release no longer run the eval dry run a second time: `tests/run.py` already runs it, gate attacks included.
+- `flow install-agents` installs for every harness by default, as `flow install-hooks` does, so following the skill's install step never leaves a harness with the guard but no subagents.
+- The flow skill routes review comments and failing CI on an open PR (`flow pr-feedback`), and stage 8 says to save screenshots and recordings under `.flow/`, which git ignores, instead of "in the project". Stage 6 names the combined pass's prompt file and how to record it; `flow run --kind` lists `migration`; greenfield and migration list `az` as optional.
+- The README says how to download a release, check its checksums and attestation, and install it. The 0.3.0 notes no longer list the benchmark suites that were removed before it shipped.
 - `--live-review` can smoke-test `agy` as well as `claude` and `codex`. README and CHANGELOG drift fixed (the `azure` tracker, the subagents' tools, the explorer's model).
 
 ## [0.3.0] - 2026-12-23
@@ -85,7 +92,6 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Opt-in bundled `PreToolUse` guard hook (`skills/triplepstack-flow/scripts/guard.py`) and `flow install-hooks [--target claude|antigravity|codex|all] [--scope project|user] [--dry-run] [--uninstall]` protecting `.flow/{proof,findings,baseline}.json` and gating `git push`, `gh pr/issue create`, `gh/glab merge`, `acli jira workitem create`, and `export --go`.
 - `flow compound [--write <path>]` and `references/compound.md` (institutional memory loop distilling settled invariants, threats, and fixed review/audit lessons into secret-scrubbed Markdown notes for `docs/solutions/` or `AGENTS.md`/`CLAUDE.md`).
 - `flow worktree create|merge|clean|list` managing isolated git worktrees under `.flow/worktrees/` plus `references/visual-proof.md` and a post-PR CI/review loop in `stages/9-pr.md`.
-- Real multi-file polyglot benchmark suite (`evals/repos/`: 3 Python + 2 strict TypeScript 7 / Node 24 repositories) and live empirical benchmark results in `evals/BENCHMARK.md`, `evals/results-triggers.json`, and `evals/results-ab.json`.
 - Skill trigger/routing evaluation dataset (`evals/triggers.json` with 29 cases + 6 competing third-party distractor skills) and `--trigger-eval` mode in `evals/run_eval.py` (plus `trigger-eval` and `suite` options in `live-eval.yml`).
 - Token/cost telemetry (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens`, `cost_usd`, `num_turns`), `--trials N`, `--transcripts-dir`, and aggregate baseline-vs-skill ROI deltas (`pass_rate_delta`, `token_ratio`, `cost_ratio`, `seconds_ratio`) in `evals/run_eval.py`.
 - Dedicated `references/audit-guide.md` and automatic `.flow/proof.json` run summaries in `--mode audit` prompts so Audit checks goal completion and real proof rather than duplicating Review.
@@ -96,7 +102,7 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Immutable `.flow/baseline.json` written by `flow start` to prevent silent downgrades of `kind`, `checks`, `risk`, `size`, `stages`, `base`, or `tickets` in `brief.json`.
 - AAIF `agentskills.io` `license: MIT` and `compatibility:` frontmatter on all three `SKILL.md` files (verified by `tools/release.py check`) and `<untrusted_goal>`/`<untrusted_diff>` XML delimiters in review/audit prompts.
 - Modularized `skills/triplepstack-flow/scripts/flow.py` into focused stdlib modules (`git_ops.py`, `tickets.py`, `review.py`, `gates.py`, `guard.py`, `flow.py`).
-- Parallelized `tests/run.py`, added `ruff` lint and `--dry-run` evals to CI, expanded `evals/tasks/` to 10 tasks (adding multi-file security, concurrency, permission/audit, and N+1 batch-loader tasks), and added `--flow-mode full` to `evals/run_eval.py`.
+- Parallelized `tests/run.py`, and added `ruff` lint and `--dry-run` evals to CI.
 - Added Antigravity setup instructions to the Jira and Linear tracker docs.
 
 ### Changed
@@ -122,7 +128,6 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Review prompts wrap every untrusted section (goal, proof, rejections, repo-local flavors, diff) in tags carrying a random id, and redact secrets (cloud keys, tokens, JWTs, private keys, credentials in URLs) from diffs and compound notes. More secret files (`*.env`, `.envrc`, `.git-credentials`, `kubeconfig`, `*.tfvars`, `*.tfstate`) and agent config files never reach a reviewer.
 - Weakened-test detection also flags early returns, commented-out and self-equal assertions, and `test_changes` entries without a reason. A free-text `done_when` proof no longer counts; it must be a proof run or a file in the project.
 - The A/B eval grades weakened tests the same way for both arms, and the Codex flow arm gets the subagents installed.
-- README and `evals/BENCHMARK.md` say only what the stored result files show; claims from transcripts that were not committed are marked as such.
 - `SKILL.md` descriptions say what each skill is not for. Installing hooks and agents from an `npx skills` install starts with `--dry-run` and the user's yes.
 - Skill descriptions name the exact triggers each skill handles (`triplepstack-flow` no longer says "non-trivial", since it has a small mode).
 - Greenfield and migration save each answer as it comes so an interrupted interview can resume from the map; migration explore subagents receive the old project path and flow entries; finding kinds are defined inline where assigned.
@@ -135,7 +140,6 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - `export_snapshot()` in `review.py` now uses a throwaway index + `git checkout-index` instead of `git archive` so `.gitattributes` `export-ignore` rules cannot silently strip `tests/` or source files from external reviewer snapshots.
 - `SECRET_FILE` in `git_ops.py` exempts non-secret template files (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`) while continuing to exclude `.env`, `.env.local`, and private keys.
 - `gate_audit()` in `gates.py` deterministically verifies cited `proof <N>` references in `brief.json` `done_when[].proof` against `.flow/proof.json` (existence, exit 0, non-noop, current tree).
-- Fixed headless Claude A/B eval command in `evals/run_eval.py` to pass `--setting-sources project --strict-mcp-config --plugin-dir`, `--output-format json`, and `--allowedTools Bash,Read,Edit,Write,MultiEdit,Grep,Glob,Agent,Skill` so `--flow-mode full` runs isolated subagents cleanly without leaking ambient user plugins.
 - Cached `snapshot_tree()` per read-only CLI invocation (`flow check`, `flow summary`, `flow spots`, `flow prompt`) to avoid redundant `git add -A` / `write-tree` scans.
 - Expanded `SECRET_FILE` exclusions (SSH keys, credential/service-account JSONs, `.npmrc`, `.pypirc`, `.netrc`, `secrets.yaml|json`, keystores), expanded `SNAPSHOT_EXCLUDED` (`.github/copilot-instructions.md`, `.windsurfrules`, `.cursorrules`, `.clinerules`), and passed `-c mcp_servers={}` to `codex exec` reviewers.
 - Hardened `is_noop_cmd()` in `gates.py` to catch wrapped no-ops (`env true`, `command :`, `sh -c true`, `python3 -c ""`, `python3 -c "pass"`).
