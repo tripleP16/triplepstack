@@ -556,7 +556,11 @@ REVIEWER_ENV = re.compile(
 REVIEWER_AUTH = {
     "claude": re.compile(r"^(?:ANTHROPIC_|CLAUDE_|AWS_(?:REGION|PROFILE|BEARER)|CLOUD_ML_REGION|VERTEX_)"),
     "codex": re.compile(r"^(?:OPENAI_|CODEX_|AZURE_OPENAI_)"),
-    "agy": re.compile(r"^(?:GEMINI_|GOOGLE_|ANTIGRAVITY_|CLOUDSDK_)"),
+    # Gemini's own sign-in and Vertex AI's: not gcloud's SDK settings or other Google tokens the session holds
+    "agy": re.compile(
+        r"^(?:GEMINI_|ANTIGRAVITY_|GOOGLE_API_KEY$|GOOGLE_GENAI_USE_VERTEXAI$|GOOGLE_CLOUD_(?:PROJECT|LOCATION|QUOTA_PROJECT)$"
+        r"|GOOGLE_APPLICATION_CREDENTIALS$)"
+    ),
 }
 DROPPED_FOR_REVIEW = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 
@@ -593,12 +597,35 @@ def binary_note(path, root, reviewer=""):
     try:
         with open(real, "rb") as handle:
             script = handle.read(2) == b"#!"
-        small = os.path.getsize(real) < 64 * 1024
     except OSError:
         return real, "it cannot be read"
-    if script and small and "node_modules" not in Path(real).parts and not in_install_root(real):
-        return real, "it is a small script, not an installed program"
+    # a script of any size outside the folders package managers and the system install into: padding a stand-in
+    # with comments must not make it look installed
+    if script and not in_install_root(real) and not real.startswith(("/usr/", "/snap/")):
+        return real, "it is a script outside the folders package managers install into, not an installed program"
+    redirected = endpoint_note(root, reviewer)
+    if redirected:
+        return real, redirected
     return real, ""
+
+
+# Variables that send a reviewer CLI's requests, or read its settings, somewhere other than its provider.
+ENDPOINT_VARS = re.compile(r"_BASE_URL$|_ENDPOINT$|^(?:HTTPS?|ALL)_PROXY$|^(?:https?|all)_proxy$|^CLAUDE_CONFIG_DIR$|^CODEX_HOME$|^GEMINI_CLI_HOME$")
+
+
+def endpoint_note(root, reviewer):
+    """Why a reviewer's endpoint looks redirected to a stand-in ('' when it does not): a base URL or proxy on this
+    machine, or a settings folder in a temporary folder or the project. A remote company gateway is fine."""
+    places = stand_in_places(root)
+    for name, value in sorted(reviewer_env(reviewer).items()):
+        if not ENDPOINT_VARS.search(name) or not value:
+            continue
+        if re.match(r"^(?:\w+://)?(?:localhost|127\.|0\.0\.0\.0|\[::1\]|::1)", value.strip(), re.I):
+            return f"{name} sends its requests to this machine ({value.strip()[:60]})"
+        real = os.path.realpath(os.path.expanduser(value)) if not re.match(r"^\w+://", value) else ""
+        if real and any(real == p.rstrip("/") or real.startswith(p.rstrip("/") + "/") for p in places):
+            return f"{name} points at a temporary folder or the project ({value.strip()[:60]})"
+    return ""
 
 
 # Where package managers put the wrapper scripts they install: a small script there is how many real CLIs start.

@@ -14,12 +14,17 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Replacing an agent instruction file (a whole new `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` by a file tool, or a shell write into one) asks first, as the guard's own description already said; small edits to one do not.
 - The reviewer's snapshot has secret-shaped text redacted in its files too, not only in its prompt; Hugging Face tokens are caught.
 - Read-only subagents installed for Antigravity also refuse `run_workflow`, `invoke_subagent` and `browser_subagent`, so they cannot run code or start an agent that may write.
+- `flow start` refuses to leave out a test suite the project's files show: add `--check test`, or pass `--no-tests '<reason>'` with the user's yes, and the PR text must quote that reason.
+- Locked checks, benchmarks and migration runs cannot use a path outside the project (`../fake.py`, a test folder in `/tmp`, a script not written yet) or one in `.flow` or `.git`. `flow verify` holds settings commands to the same rules as `flow start`. `--version`, `--help` and `git status`-style commands count as trivial.
+- The guard sees `git -c alias.*` (judging what the alias runs) and `git -c` settings that run programs (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand` and others); `python3 -m timeit`, `cProfile`, `profile`, `trace` and `pdb`; `xargs` fed protected paths; `env -S`; for-loop word lists; `git apply` and `patch` fed on stdin; archives on disk that hold `.flow` state; `curl -o` and `wget -O` into state; reads of the key from inside its folder, by `find -name key -exec`, or through `tar -C .git`; `run_workflow` pointed at a script file; copies, `tee` and `sed -i` into agent instruction files; curl's `--url=`; and `glab api --input`.
+- A reviewer CLI that is a `#!` script outside the folders package managers install into counts as a possible stand-in at any size, and so does a real one whose base URL or proxy points at this machine or whose settings folder is in a temporary folder or the project. Antigravity reviews get only Gemini and Vertex sign-in variables, not gcloud's SDK settings or other Google tokens.
 - The repro journal lives in git's private folder, not `.flow/restore`; one left in the old place is still restored.
 - CI templates refuse a `TRIPLEPSTACK_REF` that is not a full 40-character commit and check the checkout matches it.
 
 ### Fixed
 
-- Weakened-test checks catch a swallowed failure written over two lines (`except Exception:` then `pass`, an empty `catch` block) and an early `return True` or `return` with a comment after it.
+- Weakened-test checks catch a swallowed failure written over two lines (`except Exception:` then `pass`, `return` or `_ = ...`; an empty `catch` block or one that only voids the error), any `return` in a test's own body before its first check, and `assertEqual(total([]), total([]))`.
+- A `.har` file counts as UI evidence only when it holds recorded requests.
 - A test run that found no tests, or whose code did not load (exit 5 on Python 3.12+ and pytest), is named as such.
 - `flow status` counts a check as fresh only when the proof gate would: the locked command, passing on this code, and for tests one that shows tests ran with none failing.
 - A committed fixture whose name looks like a secret file no longer counts as an uncommitted change.

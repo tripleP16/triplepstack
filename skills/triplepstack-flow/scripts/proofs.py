@@ -271,8 +271,19 @@ def _program(tokens):
 
 
 def is_trivial_cmd(command):
-    """A command that cannot show a result works: it only lists, prints or waits."""
+    """A command that cannot show a result works: it only lists, prints or waits, asks a tool its version or help
+    (python3 --version, go version), or reads git's own state (git status, git log). '-v' alone is a runner's verbose
+    flag (pytest -v), so it is not counted."""
     tokens, prog = _program(command_tokens(command))
+    rest = [t for t in tokens[1:] if t]
+    if rest and all(t in ("--version", "-V", "version", "--help", "help") for t in rest):
+        return True
+    if (
+        prog == "git"
+        and rest[:1]
+        and rest[0] in ("status", "log", "show", "diff", "branch", "rev-parse", "describe", "remote", "config", "ls-files", "version")
+    ):
+        return True
     return is_noop_cmd(command) or prog in TRIVIAL_PROGRAMS
 
 
@@ -671,20 +682,32 @@ def detect_scanner(root):
 
 
 def outside_project(root, command):
-    """A file outside the project that a check command runs: a script handed to the program ('python3 /tmp/fake.py'),
-    or the program itself when it sits in a temporary folder. Installed programs named by full path are fine."""
+    """A path a check command runs that is not the project's own, or '' when there is none: a script, test folder or
+    config outside the project ('python3 /tmp/fake.py', 'python3 ../fake.py', '-s /tmp/tests'), anything in flow's own
+    folders (.flow, .git), or the program itself when it sits in a temporary folder. Installed programs named by full
+    path (/usr/bin/python3) and output files that do not exist yet (--junitxml=/tmp/r.xml) are fine."""
     home = os.path.realpath(str(root))
     temp = {os.path.realpath(p) for p in (tempfile.gettempdir(), "/tmp", "/var/tmp")}  # noqa: S108 - folders refused, not used
+    own = [os.path.join(home, ".flow"), os.path.join(home, ".git")]
     tokens = command_tokens(command)
     for index, token in enumerate(tokens):
         word = token.partition("=")[2] if token.startswith("-") and "=" in token else token
-        if not (word.startswith(("/", "~")) or re.match(r"[A-Za-z]:[\\/]", word)):
+        absolute = word.startswith(("/", "~")) or bool(re.match(r"[A-Za-z]:[\\/]", word))
+        script = bool(re.search(r"\.(?:py|js|mjs|cjs|ts|sh|rb|pl|php)$", word))
+        if not word or "://" in word or not (absolute or script or "/" in word or word.startswith(".")):
             continue
-        real = os.path.realpath(os.path.expanduser(word))
+        real = os.path.realpath(os.path.expanduser(word) if absolute else os.path.join(home, word))
         in_temp = any(real == t or real.startswith(t + os.sep) for t in temp) or "/var/folders/" in real
-        if index == 0 and not in_temp:
-            continue  # the program, such as /usr/bin/python3
-        if os.path.isfile(real) and not (real == home or real.startswith(home + os.sep)):
+        if any(real == o or real.startswith(o + os.sep) for o in own):
+            return word
+        if index == 0:
+            if in_temp:
+                return word
+            continue  # the program, such as /usr/bin/python3 or ./gradlew
+        if real == home or real.startswith(home + os.sep):
+            continue
+        # outside the project: a file or folder that is there, or a script that is not there yet
+        if os.path.exists(real) or script:
             return word
     return ""
 
@@ -749,27 +772,33 @@ def resolve_checks(root, cfg, raw):
             + (". Folders here have their own: " + ", ".join(hints[:5]) if hints else "")
         )
     for kind, command in commands.items():
-        if is_noop_cmd(command):
-            die(f"the {kind} command '{command}' does nothing. Name the real command this project runs")
-        if inline_program(command):
-            die(f"the {kind} command '{command}' is a program written inline, not a tool the project keeps. Name the command that runs the project's own check")
-        outside = outside_project(root, command)
-        if outside:
-            die(
-                f"the {kind} command '{command}' runs {outside}, which is outside the project, so the check would not be the "
-                "project's own. Name the command that runs the project's own check, or put that script in the project"
-            )
-        if is_trivial_cmd(command):
-            die(
-                f"the {kind} command '{command}' only lists, prints or matches text, so it cannot check anything. "
-                "Name the command that runs the project's own check"
-            )
-        if MASKING_SHELL.search(_without_quotes(command)):
-            die(
-                f"the {kind} command '{command}' chains commands with ;, ||, & or a new line, which can hide a failure. "
-                "Use && between steps, or put the steps in a script the project keeps"
-            )
+        problem = command_problem(root, kind, command)
+        if problem:
+            die(problem)
     return kinds, commands
+
+
+def command_problem(root, kind, command):
+    """Why a command cannot be a check: it does nothing, is a program written inline, runs a file outside the project
+    or in flow's own folders, only prints or matches text, or chains steps so one can hide another's failure."""
+    if is_noop_cmd(command):
+        return f"the {kind} command '{command}' does nothing. Name the real command this project runs"
+    if inline_program(command):
+        return f"the {kind} command '{command}' is a program written inline, not a tool the project keeps. Name the command that runs the project's own check"
+    outside = outside_project(root, command)
+    if outside:
+        return (
+            f"the {kind} command '{command}' runs {outside}, which is outside the project or in flow's own folders, so the "
+            "check would not be the project's own. Name the command that runs the project's own check, or put that script in the project"
+        )
+    if is_trivial_cmd(command):
+        return f"the {kind} command '{command}' only lists, prints or matches text, so it cannot check anything. Name the command that runs the project's own check"
+    if MASKING_SHELL.search(_without_quotes(command)):
+        return (
+            f"the {kind} command '{command}' chains commands with ;, ||, & or a new line, which can hide a failure. "
+            "Use && between steps, or put the steps in a script the project keeps"
+        )
+    return ""
 
 
 def overridden_checks(root, cfg, commands):
@@ -1098,6 +1127,9 @@ def cmd_perf(args):
     command = display_of(args.command)
     if is_trivial_cmd(command) or inline_program(command):
         die(f"'{command}' measures nothing: run the real benchmark the project keeps")
+    problem = command_problem(root, "benchmark", command)
+    if problem:
+        die(problem)
     try:
         metric = re.compile(args.metric)
     except re.error as error:
@@ -1443,8 +1475,10 @@ def cmd_verify(args):
     if getattr(args, "json", "") and (root / ".flow").resolve() in [Path(args.json).resolve(), *Path(args.json).resolve().parents]:
         die("--json cannot write inside .flow: name a file outside it")
     for kind, command in commands.items():
-        if is_noop_cmd(command) or MASKING_SHELL.search(_without_quotes(command)):
-            die(f"the {kind} command '{command}' could hide a failure, so it cannot verify anything")
+        # the same rules as at flow start: settings.json can be edited after it, and verify trusts no flow file
+        problem = command_problem(root, kind, command)
+        if problem:
+            die(problem.replace("cannot check anything", "cannot verify anything"))
     commit = git("rev-parse", "--verify", "HEAD^{commit}", cwd=root)
     dirty = git("status", "--porcelain", cwd=root, check=False)
     if dirty and not args.clean_copy:

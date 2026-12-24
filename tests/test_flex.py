@@ -30,8 +30,10 @@ class FlexBase(Base):
         (d / "settings.json").write_text(json.dumps(k))
 
     def start(self, *a):
-        # Each start here begins new work on purpose, so it sets the unfinished one aside.
-        return self.flow("start", "--goal", "g", "--restart", *a)
+        # Each start here begins new work on purpose, so it sets the unfinished one aside. The fixture has tests, so a
+        # flow with a proof stage locks them unless the call names its own checks.
+        checks = () if any(x == "--check" or x == "--no-tests" for x in a) else ("--check", "test")
+        return self.flow("start", "--goal", "g", "--restart", *a, *checks)
 
 
 class Flex(FlexBase):

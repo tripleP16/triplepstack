@@ -579,6 +579,17 @@ def cmd_start(args):
     base_sha = git("merge-base", base, "HEAD", cwd=root, check=False) or die(f"'{base}' shares no history with HEAD")
     kinds, commands = resolve_checks(root, cfg, args.check)  # before anything is set aside: a bad command changes nothing
     overrides = overridden_checks(root, cfg, commands)
+    no_tests = " ".join(str(args.no_tests or "").split())
+    if "proof" in stages and "test" not in commands and not no_tests:
+        found = detect_commands(root).get("test")
+        if found:
+            die(
+                f"this project has tests ('{found}'), but no --check test was given, so no test run would count as proof and "
+                "no mutation run would check them. Add --check test, or --check test='<command>'. Only if the user agrees to "
+                "go without tests, pass --no-tests '<their reason>'"
+            )
+    if no_tests and "test" in commands:
+        die("--no-tests and a test command together: drop one")
     # The reviewer CLIs on PATH now: a review later run by another binary of the same name may be a stand-in.
     reviewers = {name: os.path.realpath(found) for name in TOOLS for found in [shutil.which(name)] if found}
     branch = git("branch", "--show-current", cwd=root) or "detached"
@@ -636,6 +647,7 @@ def cmd_start(args):
             "branch": branch,
             "started_at": time.time(),
             "overrides": overrides,
+            "no_tests_reason": no_tests,
             "reviewers": reviewers,
             "checks": list(kinds),
             "commands": commands,
@@ -668,6 +680,8 @@ def cmd_start(args):
         print("reviewer CLIs found: " + ", ".join(f"{name} ({path})" for name, path in reviewers.items()))
     for kind, usual in overrides.items():
         print(f"the {kind} command differs from what the project's files show ('{usual}'), so tell the user why")
+    if no_tests:
+        print(f"no test command is locked, by the user's choice ('{no_tests}'): the PR text must quote that reason")
     if tickets:
         print("now do the Record part of stages/0-ticket.md: write .flow/ticket.md and fill 'criteria' in the brief")
     for stage in stages:
@@ -803,6 +817,7 @@ def main():
         metavar="KIND[=COMMAND]",
         help="a check this project has, such as test='pytest -q'. Without a command, flow reads it from the project. Repeat it",
     )
+    start.add_argument("--no-tests", metavar="REASON", help="go without the project's tests, only with the user's yes and their reason")
     start.add_argument("--risk", action="append", default=[], help="a risk from SKILL.md. Repeat it")
     start.add_argument("--restart", action="store_true", help="set an unfinished flow on this branch aside. Only with the user's yes")
     start.set_defaults(run=cmd_start)

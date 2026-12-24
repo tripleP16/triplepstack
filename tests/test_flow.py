@@ -714,6 +714,8 @@ class Proof(Base):
         self.change()
         (self.r / "db/migrate").mkdir(parents=True)
         (self.r / "db/migrate/20261224_add_qty.rb").write_text("add_column :items, :qty, :integer\n")
+        check_text = "import sys\nsys.exit(0 if 'add_column' in open('db/migrate/20261224_add_qty.rb').read() else 1)\n"
+        (self.r / "db/check_migrations.py").write_text(check_text)
         Base.runtests(self)
         self.broke()
         self.no("proof", "no threat in brief.json says how it rolls back")
@@ -722,9 +724,14 @@ class Proof(Base):
         self.no("proof", "no passing 'flow run --kind migration'")
         self.flow("run", "--kind", "migration", "--", "grep", "-q", "add_column", "db/migrate/20261224_add_qty.rb")
         self.no("proof", "no passing 'flow run --kind migration'")
-        check = Path(self.t.name) / "migrate_check.py"
-        check.write_text("import sys\nsys.exit(0 if 'add_column' in open('db/migrate/20261224_add_qty.rb').read() else 1)\n")
-        self.assertEqual(self.flow("run", "--kind", "migration", "--", sys.executable, str(check)).returncode, 0)
+        # Nor does git's own state, or a check that lives outside the project.
+        self.flow("run", "--kind", "migration", "--", "git", "status")
+        self.no("proof", "no passing 'flow run --kind migration'")
+        outside = Path(self.t.name) / "migrate_check.py"
+        outside.write_text(check_text)
+        self.flow("run", "--kind", "migration", "--", sys.executable, str(outside))
+        self.no("proof", "no passing 'flow run --kind migration'")
+        self.assertEqual(self.flow("run", "--kind", "migration", "--", sys.executable, "db/check_migrations.py").returncode, 0)
         out = self.ok("proof")
         self.assertNotIn("UI files", out)
         why = "the run above holds for the migration; later edits are CSS only"
@@ -753,33 +760,38 @@ class Proof(Base):
     def test_flow_perf_measures_the_old_and_new_code_itself(self):
         self.brief(performance={"metric": "ms", "target": 5})
         self.change()
-        Base.runtests(self)
-        self.broke()
         counter = Path(self.t.name) / "count"
         counter.write_text("0")
-        # 10 ms on the old code, 4 ms with the change ('0 +' is only in the new cart.py)
-        steady = Path(self.t.name) / "steady.py"
-        steady.write_text("print('took', 4 if '0 +' in open('cart.py').read() else 10, 'ms')\n")
+        # The benchmarks are the project's own: 10 ms on the old code, 4 ms with the change ('0 +' is only in the new
+        # cart.py). They sit with the tests, which perf keeps while it takes the source edits out.
+        steady = "tests/perf_steady.py"
+        (self.r / steady).write_text("print('took', 4 if '0 +' in open('cart.py').read() else 10, 'ms')\n")
+        # Every third run is 30 ms slower: a 2 ms gain is inside that spread
+        noisy = "tests/perf_noisy.py"
+        (self.r / noisy).write_text(
+            f"n = int(open({str(counter)!r}).read()); open({str(counter)!r}, 'w').write(str(n + 1))\n"
+            "print('took', (8 if '0 +' in open('cart.py').read() else 10) + 30 * (n % 3 == 1), 'ms')\n"
+        )
+        Base.runtests(self)
+        self.broke()
         r = self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, "-c", "print('took 1 ms')")
         self.assertIn("measures nothing", r.stderr, "a benchmark written inline measures nothing")
-        r = self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, str(steady))
+        outside = Path(self.t.name) / "steady.py"
+        outside.write_text((self.r / steady).read_text())
+        r = self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, str(outside))
+        self.assertIn("outside the project", r.stderr, "a benchmark outside the project is not the project's own")
+        r = self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, steady)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("perf-before: median 10.0 of [10.0, 10.0, 10.0]", r.stdout)
         self.assertIn("perf-after: median 4.0", r.stdout)
         self.assertNotIn("typed in", self.ok("proof"))
         self.assertIn("0 +", (self.r / "cart.py").read_text(), "the source edits are back")
-        # Every third run is 30 ms slower: a 2 ms gain is inside that spread
-        noisy = Path(self.t.name) / "noisy.py"
-        noisy.write_text(
-            f"n = int(open({str(counter)!r}).read()); open({str(counter)!r}, 'w').write(str(n + 1))\n"
-            "print('took', (8 if '0 +' in open('cart.py').read() else 10) + 30 * (n % 3 == 1), 'ms')\n"
-        )
         self.brief(performance={"metric": "ms"})
-        self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, str(noisy))
+        self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, noisy)
         self.no("proof", "not larger than the spread")
         for bad in (["--runs", "2"], ["--metric", "("]):
             args = {"--runs": "3", "--metric": r"took (\d+)", **dict(zip(bad[::2], bad[1::2]))}
-            r = self.flow("perf", *[x for kv in args.items() for x in kv], "--", sys.executable, str(steady))
+            r = self.flow("perf", *[x for kv in args.items() for x in kv], "--", sys.executable, steady)
             self.assertNotEqual(r.returncode, 0, bad)
         r = self.flow("perf", "--metric", r"took (\d+)", "--", "echo", "took 3")
         self.assertIn("measures nothing", r.stderr)
@@ -946,12 +958,14 @@ class Review(Base):
             "AWS_SECRET_ACCESS_KEY": "a",
             "DATABASE_URL": "postgres://x",
             "GITHUB_TOKEN": "t",
+            "CLOUDSDK_CONFIG": "/home/x/.config/gcloud",
+            "GOOGLE_OAUTH_ACCESS_TOKEN": "ya",
         }
         r = self.flow("review", "agy", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         seen = json.loads(Path(self.seen).read_text())
         self.assertIn("GEMINI_API_KEY", seen["names"])
-        for name in ("OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL", "GITHUB_TOKEN"):
+        for name in ("OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL", "GITHUB_TOKEN", "CLOUDSDK_CONFIG", "GOOGLE_OAUTH_ACCESS_TOKEN"):
             self.assertNotIn(name, seen["names"], "the reviewer reads untrusted code, so it gets no other service's keys")
         self.assertIn("--sandbox", seen["argv"])
         self.assertEqual(seen["argv"][seen["argv"].index("--mode") + 1], "plan")
@@ -1093,11 +1107,23 @@ class Review(Base):
             with mock.patch.object(review, "stand_in_places", return_value=[]):
                 self.assertIn("flow start found the agy CLI at", review.binary_note(str(other), self.r, "agy")[1])
                 self.assertIn("no codex CLI was installed when flow started", review.binary_note(str(other), self.r, "codex")[1])
-                self.assertIn("a small script", review.binary_note(pinned, self.r, "agy")[1])
+                self.assertIn("is a script outside the folders package managers install into", review.binary_note(pinned, self.r, "agy")[1])
                 big = Path(self.t.name) / "big/agy"
                 big.parent.mkdir()
                 big.write_bytes(b"\x7fELF" + b"\0" * 70000)
                 self.assertEqual(review.binary_note(str(big), self.r, "")[1], "")
+                # a script padded past any size limit is still a script
+                padded = Path(self.t.name) / "padded/agy"
+                padded.parent.mkdir()
+                padded.write_text("#!/bin/sh\n" + "# padding\n" * 20000)
+                self.assertIn("is a script", review.binary_note(str(padded), self.r, "")[1])
+                # a real CLI whose requests go to a server on this machine is a stand-in too
+                with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:8080"}):
+                    self.assertIn("sends its requests to this machine", review.binary_note(str(big), self.r, "")[1])
+                with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://proxy.corp.example:3128"}):
+                    self.assertEqual(review.binary_note(str(big), self.r, "")[1], "")
+                with mock.patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "http://localhost:4000"}):
+                    self.assertIn("ANTHROPIC_BASE_URL sends its requests to this machine", review.endpoint_note(self.r, "claude"))
         finally:
             os.chdir(cwd)
 
@@ -1615,10 +1641,34 @@ class Hardening(Base):
         r = self.flow("start", "--goal", "g", "--check", f"test=python3 {fake}")
         self.assertEqual(r.returncode, 1)
         self.assertIn("which is outside the project", r.stderr)
+        outside_dir = Path(self.t.name) / "fake_tests"
+        outside_dir.mkdir()
+        for command in (
+            "python3 ../fake_tests.py",
+            "python3 .flow/fake.py",
+            f"python3 -m unittest discover -s {outside_dir}",
+            f"python3 {Path(self.t.name) / 'not_yet_written.py'}",
+        ):
+            with self.subTest(command=command):
+                r = self.flow("start", "--goal", "g", "--check", f"test={command}")
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn("outside the project or in flow's own folders", r.stderr)
         # The project's own script, and an interpreter named by its full path, are fine.
         (self.r / "run_tests.py").write_text("import unittest\n\nunittest.main(module=None, argv=['run_tests', 'discover', '-s', 'tests'])\n")
         r = self.flow("start", "--goal", "g", "--check", f"test={sys.executable} run_tests.py")
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_project_with_tests_cannot_start_without_a_test_check(self):
+        r = self.flow("start", "--goal", "g", "--check", "lint=" + sys.executable + " -m compileall -q src")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("this project has tests", r.stderr)
+        r = self.flow("start", "--goal", "g", "--check", "lint=" + sys.executable + " -m compileall -q src", "--no-tests", "docs only, the user agreed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no test command is locked", r.stdout)
+        (self.r / ".flow/pr.md").write_text("## Summary\nDocs.\n")
+        self.assertIn("--no-tests at flow start accepts no test run", self.flow("check", "pr").stdout)
+        (self.r / ".flow/pr.md").write_text("## Summary\nDocs.\n\n## Proof\nNo tests: docs only, the user agreed.\n")
+        self.assertNotIn("--no-tests at flow start", self.flow("check", "pr").stdout)
 
     def test_recorded_runs_drop_runner_hooks_and_temporary_path_folders(self):
         sys.path.insert(0, str(SKILL / "scripts"))
@@ -1715,6 +1765,12 @@ class Hardening(Base):
             "app/src/main/res/values/strings.xml",
         ):
             self.assertFalse(gates.UI_FILE.search(logic), logic)
+        # An HTTP archive counts as evidence only when it holds recorded requests, not a pair of braces.
+        har = Path(self.t.name) / "session.har"
+        har.write_text("{  }")
+        self.assertFalse(gates.real_media(har))
+        har.write_text(json.dumps({"log": {"entries": [{"request": {"method": "GET", "url": "http://localhost/cart"}}]}}))
+        self.assertTrue(gates.real_media(har))
 
     def test_two_reviewers_anchoring_a_few_lines_apart_report_one_problem(self):
         sys.path.insert(0, str(SKILL / "scripts"))
@@ -1904,7 +1960,11 @@ class Hardening(Base):
         self.assertIn("--json cannot write inside .flow", self.flow("verify", "--json", ".flow/x.json").stderr)
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"commands": {"test": TEST_CMD + " || true"}}))
         sh("git commit -qam weak", self.r)
-        self.assertIn("could hide a failure", self.flow("verify").stderr)
+        self.assertRegex(self.flow("verify").stderr, "does nothing|can hide a failure")
+        # verify holds settings commands to the same rules as flow start: no inline printer passes it either
+        (self.r / ".triplepstack/settings.json").write_text(json.dumps({"commands": {"test": "python3 -c \"print('1 passed')\""}}))
+        sh("git commit -qam printer", self.r)
+        self.assertIn("written inline", self.flow("verify").stderr)
 
     def test_baseline_copy_in_git_folder_catches_edits(self):
         self.start("--risk", "login")
@@ -1975,6 +2035,15 @@ class Hardening(Base):
         for text, msg in (
             (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        return\n"), "returns before the test checks anything"),
             (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        return True  # flaky\n"), "returns before the test checks anything"),
+            (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        return ''\n"), "returns before the test checks anything"),
+            (
+                orig.replace(
+                    "        self.assertEqual(total([]), 0)\n",
+                    "        try:\n            self.assertEqual(total([]), 1)\n        except Exception:\n            return\n",
+                ),
+                "keeps a test from checking anything",
+            ),
+            (orig.replace("self.assertEqual(total([]), 0)", "self.assertEqual(total([]), total([]))"), "tautological dummy assertion"),
             (
                 orig.replace(
                     "        self.assertEqual(total([]), 0)\n",
