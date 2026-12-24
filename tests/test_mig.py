@@ -37,9 +37,7 @@ F2 = lambda: {
             "used": "yes, the user said",
             "move": "yes",
             "today": "Support returns the money.",
-            "rules": [
-                {"text": "Only in the first 30 days", "at": "src/refund.js:2", "code": "days <= 30", "example": "day 30 works, day 31 is refused"}
-            ],
+            "rules": [{"text": "Only in the first 30 days", "at": "src/refund.js:2", "code": "days <= 30", "example": "day 30 works, day 31 is refused"}],
             "needs": ["F1-1"],
         }
     ],

@@ -1,14 +1,13 @@
 import json
-import os
 import sys
 import unittest
 from pathlib import Path
 import test_flow as t
-from test_flex import Flex
+from test_flex import FlexBase
 from test_flow import sh
 
 
-class Ticket(Flex):
+class Ticket(FlexBase):
     def one(self, text):
         return self.flow("ticket", text)
 
@@ -68,7 +67,7 @@ class Ticket(Flex):
         ):
             r = self.one(text)
             self.assertEqual(r.returncode, 1, text + r.stdout)
-            self.assertIn("is not a Jira, Linear or GitHub ticket", r.stderr)
+            self.assertIn("is not a Jira, Linear, GitHub, GitLab or Azure Boards ticket", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
     def test_existing_branch_is_shown(self):
@@ -78,7 +77,7 @@ class Ticket(Flex):
         self.assertNotIn("ABC-123", out)
 
     def test_several_tickets(self):
-        r = self.start("--ticket", "ABC-1", "--ticket", "https://linear.app/a/issue/ABC-2")
+        self.start("--ticket", "ABC-1", "--ticket", "https://linear.app/a/issue/ABC-2")
         self.assertEqual([x["key"] for x in self.get("brief.json")["tickets"]], ["ABC-1", "ABC-2"])
 
     def test_no_ticket_changes_nothing(self):
@@ -114,7 +113,7 @@ class Ticket(Flex):
         self.no("refine", "agree on done_when")
 
     def test_short_runs_check_it_too(self):
-        self.begin("--mode", "debug", "--check", "test", criteria={"AC1": "one"})
+        self.begin("--mode", "debug", "--check", f"test={t.TEST_CMD}", criteria={"AC1": "one"})
         self.copy()
         self.runtests()
         self.broke()
@@ -166,8 +165,6 @@ class Ticket(Flex):
             sh(["git", "remote", "set-url", "origin", url], self.r)
             self.assertTrue(self.one("https://github.com/acme/shop/issues/12").stdout.startswith("#12:"), url)
         for text in (
-            "https://gitlab.com/a/b/-/issues/5",
-            "https://gitlab.com/a/b/issues/5",
             "https://github.com/acme/shop/issues",
             "https://github.com/acme/shop/pull/12",
             "#",
@@ -176,8 +173,39 @@ class Ticket(Flex):
             r = self.one(text)
             self.assertEqual(r.returncode, 1, text + r.stdout)
             self.assertNotIn("Traceback", r.stderr)
-        sh("git remote set-url origin git@gitlab.com:acme/shop.git", self.r)
-        self.assertIn("GitLab issue", self.one("#12").stderr)
+        sh("git remote set-url origin git@gitlab.com:acme/web/shop.git", self.r)
+        for text, key in (
+            ("#12", "#12"),
+            ("https://gitlab.com/acme/web/shop/-/issues/12", "#12"),
+            ("https://gitlab.com/acme/web/shop/issues/12", "#12"),
+            ("acme/web/shop#12", "#12"),
+            ("acme/web/lib#3", "acme/web/lib#3"),
+            ("https://git.acme.dev/ops/infra/-/issues/9", "ops/infra#9"),
+        ):
+            r = self.one(text)
+            self.assertEqual(r.returncode, 0, text + r.stderr)
+            self.assertIn(f"{key}: gitlab", r.stdout)
+            self.assertTrue(r.stdout.split("how to read it: ")[1].splitlines()[0].endswith("trackers/gitlab.md"))
+
+    def test_azure_boards_items(self):
+        for text in ("AB#123", "ab#123", "https://dev.azure.com/acme/Shop/_workitems/edit/123", "https://acme.visualstudio.com/Shop/_workitems/edit/123/?x=1"):
+            r = self.one(text)
+            self.assertEqual(r.returncode, 0, text + r.stderr)
+            self.assertIn("AB#123: azure", r.stdout)
+            self.assertTrue(r.stdout.split("how to read it: ")[1].splitlines()[0].endswith("trackers/azure.md"))
+        for text in ("AB#", "AB#12x", "https://dev.azure.com/acme/Shop/_workitems/edit/"):
+            r = self.one(text)
+            self.assertEqual(r.returncode, 1, text + r.stdout)
+            self.assertNotIn("Traceback", r.stderr)
+        sh("git branch ab-123-order; git branch feature/AB123-x; git branch ab-1234-no", self.r)
+        self.assertEqual(sorted(self.one("AB#123").stdout.split("already exist: ")[1].splitlines()[0].split(", ")), ["ab-123-order", "feature/AB123-x"])
+        sys.path.insert(0, str(Path(t.FLOW).parent))
+        import tickets
+
+        for text in ("Fixes AB#123.", "see https://dev.azure.com/acme/Shop/_workitems/edit/123"):
+            self.assertTrue(tickets.names_ticket("AB#123", text), text)
+        for text in ("AB#1234", "XAB#123", "#123"):
+            self.assertFalse(tickets.names_ticket("AB#123", text), text)
 
     def test_github_branches(self):
         sh(
@@ -223,7 +251,5 @@ class Ticket(Flex):
             self.assertEqual(self.flow("settings").returncode, 1)
 
 
-for n in [n for n in dir(Flex) if n.startswith("test_") and n not in Ticket.__dict__]:
-    setattr(Ticket, n, None)
 if __name__ == "__main__":
     sys.exit(not unittest.TextTestRunner(verbosity=1).run(unittest.TestLoader().loadTestsFromTestCase(Ticket)).wasSuccessful())

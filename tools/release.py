@@ -3,15 +3,18 @@
 
   check [v0.3.0]   versions, shared files, license, changelog and README agree
   new 0.3.0        runs the tests, sets versions across all skills, dates changelog, commits and tags
-  package          writes dist/triplepstack.skill
+  package          writes dist/triplepstack.skill (byte-for-byte reproducible) and dist/SHA256SUMS
   notes            prints the changelog of the current version
 
 Standard library only.
 """
+
 import argparse
 import datetime
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -23,7 +26,7 @@ SKILL_PAGES = [ROOT / "skills" / name / "SKILL.md" for name in SKILLS]
 READONLY_AGENTS = ("triplepstack-reviewer", "triplepstack-auditor", "triplepstack-explorer")
 WORKER_AGENTS = ("triplepstack-worker",)
 AGENTS = READONLY_AGENTS + WORKER_AGENTS
-DISPLAY_NAMES = {"nextjs": "Next.js"}
+DISPLAY_NAMES = {"nextjs": "Next.js", "jvm": "Java/Kotlin", "dotnet": ".NET", "sql-migrations": "SQL migrations"}
 FLOW_SKILL = ROOT / "skills/triplepstack-flow"
 CHANGES, README, LICENSE = ROOT / "CHANGELOG.md", ROOT / "README.md", ROOT / "LICENSE"
 FIELD = re.compile(r'^(  version: ")([^"]+)(")$', re.M)
@@ -31,8 +34,11 @@ NUMBER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 CLAUDE_PLUGIN = ROOT / ".claude-plugin/plugin.json"
 AGY_PLUGIN = ROOT / "plugin.json"
 CLAUDE_HOOKS = ROOT / "hooks/hooks.json"
+MARKETPLACE = ROOT / ".claude-plugin/marketplace.json"
+ICON = ROOT / "assets/icon.png"
+MANIFEST_FIELDS = ("name", "version", "description", "license", "keywords", "homepage", "repository")
 AGY_HOOKS = ROOT / "hooks.json"
-SYNCED_FILES = ("scripts/issues.py", "export/github.md", "export/jira.md", "export/linear.md")
+SYNCED_FILES = ("scripts/issues.py", "export/azure.md", "export/github.md", "export/gitlab.md", "export/jira.md", "export/linear.md")
 
 
 def die(message):
@@ -81,16 +87,32 @@ def problems(tag=""):
         found.append("LICENSE file is missing")
     if not (FLOW_SKILL / "scripts/guard.py").is_file():
         found.append("skills/triplepstack-flow/scripts/guard.py is missing")
-    for manifest in (CLAUDE_PLUGIN, AGY_PLUGIN, CLAUDE_HOOKS, AGY_HOOKS):
+    for manifest in (CLAUDE_PLUGIN, AGY_PLUGIN, CLAUDE_HOOKS, AGY_HOOKS, MARKETPLACE):
+        name = manifest.relative_to(ROOT).as_posix()
         if not manifest.is_file():
-            found.append(f"{manifest.relative_to(ROOT)} is missing")
-        else:
-            try:
-                mdata = json.loads(manifest.read_text(encoding="utf-8"))
-                if manifest == CLAUDE_PLUGIN and mdata.get("version") != version:
-                    found.append(f".claude-plugin/plugin.json says {mdata.get('version')}, expected {version}")
-            except json.JSONDecodeError as error:
-                found.append(f"{manifest.relative_to(ROOT)} is not valid JSON: {error}")
+            found.append(f"{name} is missing")
+            continue
+        try:
+            mdata = json.loads(manifest.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            found.append(f"{name} is not valid JSON: {error}")
+            continue
+        if manifest in (CLAUDE_PLUGIN, AGY_PLUGIN):
+            missing = [f for f in MANIFEST_FIELDS if not mdata.get(f)]
+            if missing:
+                found.append(f"{name} is missing {', '.join(missing)}")
+            if mdata.get("version") != version:
+                found.append(f"{name} says {mdata.get('version')}, expected {version}")
+        if manifest == AGY_PLUGIN and not mdata.get("$schema"):
+            found.append(f"{name} is missing $schema")
+        if manifest == CLAUDE_PLUGIN and not (ROOT / str(mdata.get("icon", ""))).is_file():
+            found.append(f"{name} names no icon file that exists")
+        if manifest == MARKETPLACE:
+            listed = [x for x in mdata.get("plugins", []) if isinstance(x, dict) and x.get("name") == "triplepstack"]
+            if not listed or listed[0].get("version") != version:
+                found.append(f"{name} must list triplepstack at version {version}")
+    if not ICON.is_file():
+        found.append("assets/icon.png is missing")
     triggers = ROOT / "evals/triggers.json"
     if not triggers.is_file():
         found.append("evals/triggers.json is missing")
@@ -134,6 +156,15 @@ def problems(tag=""):
     if first and first.group(1) != version:
         found.append(f"the newest version in CHANGELOG.md is {first.group(1)}, but SKILL.md says {version}")
     readme = README.read_text(encoding="utf-8")
+    total = 0
+    for rules in sorted((FLOW_SKILL / "flavors/stacks").glob("*.json")):
+        try:
+            total += len(json.loads(rules.read_text(encoding="utf-8")))
+        except json.JSONDecodeError:
+            pass  # reported below
+    said = re.search(r"`flow spots` runs (\d+) supplementary", readme)
+    if not said or int(said.group(1)) != total:
+        found.append(f"README.md must say that 'flow spots' runs {total} supplementary checks")
     for page in sorted((FLOW_SKILL / "flavors/stacks").glob("*.md")):
         if page.stem == "TEMPLATE":
             continue
@@ -171,40 +202,102 @@ def cmd_new(args):
         die(f"the tag v{new} exists already")
     if not section("Unreleased"):
         die("write what changed under [Unreleased] in CHANGELOG.md first")
+    if not args.skip_validate and not shutil.which("claude"):
+        die(
+            "claude is not installed, so the plugin manifests cannot be validated: install it, or pass "
+            "--skip-validate and let the release workflow validate them"
+        )
     if subprocess.run([sys.executable, str(ROOT / "tests/run.py")], cwd=ROOT).returncode:
         die("the tests fail, so nothing was changed")
+    if subprocess.run([sys.executable, str(ROOT / "evals/run_eval.py"), "--dry-run"], cwd=ROOT, capture_output=True).returncode:
+        die("the eval dry run fails, so nothing was changed")
+    if not args.skip_validate:
+        for target in (["--strict", "--profile", "directory", "."], ["--strict", ".claude-plugin/marketplace.json"]):
+            if subprocess.run(["claude", "plugin", "validate", *target], cwd=ROOT).returncode:
+                die("claude plugin validate fails, so nothing was changed")
+        # Antigravity's own loader check, when it is installed. hooks/hooks.json is Claude Code's file, which it skips
+        # with a warning, so its strict mode cannot pass: errors still fail.
+        if shutil.which("agy") and subprocess.run(["agy", "plugin", "validate", "."], cwd=ROOT).returncode:
+            die("agy plugin validate fails, so nothing was changed")
     for page in SKILL_PAGES:
         page.write_text(FIELD.sub(rf"\g<1>{new}\g<3>", page.read_text(encoding="utf-8")), encoding="utf-8")
-    if CLAUDE_PLUGIN.is_file():
-        pdata = json.loads(CLAUDE_PLUGIN.read_text(encoding="utf-8"))
+    for manifest in (CLAUDE_PLUGIN, AGY_PLUGIN):
+        pdata = json.loads(manifest.read_text(encoding="utf-8"))
         pdata["version"] = new
-        CLAUDE_PLUGIN.write_text(json.dumps(pdata, indent=2) + "\n", encoding="utf-8")
+        manifest.write_text(json.dumps(pdata, indent=2) + "\n", encoding="utf-8")
+    market = json.loads(MARKETPLACE.read_text(encoding="utf-8"))
+    for item in market.get("plugins", []):
+        if item.get("name") == "triplepstack":
+            item["version"] = new
+    MARKETPLACE.write_text(json.dumps(market, indent=2) + "\n", encoding="utf-8")
     changes = CHANGES.read_text(encoding="utf-8")
     CHANGES.write_text(changes.replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1), encoding="utf-8")
     found = problems(f"v{new}")
     if found:
         git("checkout", "--", ".")
         die("nothing was changed:\n" + "\n".join(f"- {p}" for p in found))
-    git("add", "-A")
+    # Only the files this command changed: the tree was clean before it ran.
+    git("add", "--", *(str(p.relative_to(ROOT)) for p in (*SKILL_PAGES, CLAUDE_PLUGIN, AGY_PLUGIN, MARKETPLACE, CHANGES)))
     git("commit", "-m", f"Release {new}")
     git("tag", "-a", f"v{new}", "-m", f"Version {new}")
     print(f"{old} -> {new} is committed and tagged. To publish it: git push --follow-tags")
+
+
+# Fixed time and modes, so the same files always give the same zip and the same checksum.
+ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def package_files():
+    """Files that go into the package, in a fixed order. Only files git tracks, so local leftovers never ship."""
+    tracked = set(git("ls-files", "-z").split("\0"))
+    files = [p for p in (LICENSE, AGY_PLUGIN, AGY_HOOKS, CLAUDE_PLUGIN, CLAUDE_HOOKS, ICON) if p.exists()]
+    for folder in (ROOT / "skills", ROOT / "agents"):
+        files += [p for p in folder.rglob("*") if p.is_file()]
+    return sorted({p for p in files if p.relative_to(ROOT).as_posix() in tracked}, key=lambda p: p.relative_to(ROOT).as_posix())
 
 
 def cmd_package(args):
     out = ROOT / "dist/triplepstack.skill"
     out.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-        for single in (LICENSE, AGY_PLUGIN, AGY_HOOKS, CLAUDE_PLUGIN, CLAUDE_HOOKS):
-            if single.exists():
-                package.write(single, single.relative_to(ROOT).as_posix())
-        for folder in (ROOT / "skills", ROOT / "agents"):
-            if not folder.exists():
-                continue
-            for path in sorted(folder.rglob("*")):
-                if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store":
-                    package.write(path, path.relative_to(ROOT).as_posix())
+        for path in package_files():
+            info = zipfile.ZipInfo(path.relative_to(ROOT).as_posix(), ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o100755 if path.stat().st_mode & 0o111 else 0o100644) << 16
+            info.create_system = 3
+            package.writestr(info, path.read_bytes(), compresslevel=9)
+    digest = hashlib.sha256(out.read_bytes()).hexdigest()
+    sbom = out.parent / "triplepstack.cdx.json"
+    sbom.write_text(json.dumps(software_bill(digest), indent=2) + "\n", encoding="utf-8")
+    sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in (out, sbom)]
+    (out.parent / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
     print(out.relative_to(ROOT))
+    print(f"sha256 {digest}")
+
+
+def software_bill(digest):
+    """A CycloneDX 1.6 bill of materials for the package. The scripts use only the Python standard library, so it lists
+    no third-party components. No timestamp or serial number, so the same commit always gives the same file."""
+    plugin = json.loads(CLAUDE_PLUGIN.read_text(encoding="utf-8"))
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "metadata": {
+            "component": {
+                "type": "application",
+                "bom-ref": f"triplepstack@{plugin['version']}",
+                "name": "triplepstack",
+                "version": plugin["version"],
+                "description": plugin.get("description", ""),
+                "licenses": [{"license": {"id": plugin.get("license", "MIT")}}],
+                "hashes": [{"alg": "SHA-256", "content": digest}],
+                "properties": [{"name": "runtime", "value": "python>=3.9 standard library only"}],
+            },
+        },
+        "components": [],
+        "dependencies": [{"ref": f"triplepstack@{plugin['version']}", "dependsOn": []}],
+    }
 
 
 def main():
@@ -215,6 +308,7 @@ def main():
     check.set_defaults(run=cmd_check)
     new = commands.add_parser("new")
     new.add_argument("version")
+    new.add_argument("--skip-validate", action="store_true", help="do not run claude/agy plugin validate (CI does)")
     new.set_defaults(run=cmd_new)
     commands.add_parser("package").set_defaults(run=cmd_package)
     commands.add_parser("notes").set_defaults(run=lambda args: print(section(current()) or die("no notes for this version")))

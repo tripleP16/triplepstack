@@ -1,0 +1,14 @@
+[
+ {
+  "id": "sql-format",
+  "files": "*.rs",
+  "bad": "\\b(?:query|query_as|execute|query_scalar)\\s*(?:::<[^>]*>)?\\(\\s*&?format!\\(",
+  "say": "Builds SQL with format!. Bind the values as parameters instead."
+ },
+ {
+  "id": "thread-sleep-in-async",
+  "files": "*.rs",
+  "bad": "async\\s+fn[^{]*\\{(?:[^{}]|\\{[^{}]*\\})*\\bstd::thread::sleep\\(",
+  "say": "std::thread::sleep inside an async fn blocks the runtime worker. Use tokio::time::sleep."
+ }
+]

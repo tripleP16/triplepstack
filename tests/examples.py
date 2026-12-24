@@ -304,7 +304,12 @@ EXAMPLES = {
         "app/Nav.tsx",
         None,
         ['<a href="/dashboard">Dashboard</a>', '<a className="btn" href="/pricing">Pricing</a>'],
-        ['<Link href="/dashboard">Dashboard</Link>', '<a href="https://example.com">Docs</a>', '<a href="/api/export">CSV</a>', '<a href="/report.pdf" download>PDF</a>'],
+        [
+            '<Link href="/dashboard">Dashboard</Link>',
+            '<a href="https://example.com">Docs</a>',
+            '<a href="/api/export">CSV</a>',
+            '<a href="/report.pdf" download>PDF</a>',
+        ],
     ),
     "nextjs/legacy-router-in-app": (
         "app/dashboard/page.tsx",
@@ -375,8 +380,14 @@ EXAMPLES = {
     "fastapi/sync-httpx-in-async": (
         "app/client.py",
         None,
-        ["async def fetch_user(url: str):\n    return httpx.get(url, timeout=5)\n", "async def sync_client():\n    with httpx.Client() as c:\n        return c\n"],
-        ["async def fetch_user(url: str):\n    async with httpx.AsyncClient() as client:\n        return await client.get(url)\n", "def sync_route(url: str):\n    return httpx.get(url, timeout=5)\n"],
+        [
+            "async def fetch_user(url: str):\n    return httpx.get(url, timeout=5)\n",
+            "async def sync_client():\n    with httpx.Client() as c:\n        return c\n",
+        ],
+        [
+            "async def fetch_user(url: str):\n    async with httpx.AsyncClient() as client:\n        return await client.get(url)\n",
+            "def sync_route(url: str):\n    return httpx.get(url, timeout=5)\n",
+        ],
     ),
     "fastapi/background-task-with-db": (
         "app/routes.py",
@@ -389,5 +400,126 @@ EXAMPLES = {
         "0.115",
         ["from pydantic.v1 import BaseModel"],
         ["from pydantic import BaseModel"],
+    ),
+    # --- match-only flavors (no version source) ---
+    "rust/sql-format": (
+        "src/db.rs",
+        None,
+        ['sqlx::query(&format!("SELECT * FROM t WHERE id = {}", id))', 'conn.execute(format!("DELETE FROM t WHERE id={id}"), [])'],
+        ['sqlx::query("SELECT * FROM t WHERE id = $1").bind(id)', 'let msg = format!("hi {}", name);'],
+    ),
+    "rust/thread-sleep-in-async": (
+        "src/lib.rs",
+        None,
+        ["async fn poll() {\n    std::thread::sleep(d);\n}"],
+        ["async fn poll() {\n    tokio::time::sleep(d).await;\n}", "fn main() {\n    std::thread::sleep(d);\n}"],
+    ),
+    "jvm/sql-concat": (
+        "src/main/java/A.java",
+        None,
+        ['em.createQuery("select u from User u where u.name = \'" + name + "\'")', 'stmt.executeQuery("SELECT * FROM t WHERE id=" + id);'],
+        ['em.createQuery("select u from User u where u.name = :name")', 'log.info("count " + n);'],
+    ),
+    "jvm/optional-get": (
+        "src/main/java/A.java",
+        None,
+        ["User u = userOpt.get();", "var x = Optional.ofNullable(v).get();"],
+        ["User u = userOpt.orElseThrow();", "map.get(key);"],
+    ),
+    "jvm/kotlin-double-bang": (
+        "src/main/kotlin/A.kt",
+        None,
+        ["val n = user!!.name", "call(x!!)"],
+        ['val n = user?.name ?: ""', "if (a != b) {}"],
+    ),
+    "dotnet/task-result": (
+        "Svc.cs",
+        None,
+        ["var r = client.GetAsync(u).Result;", "task.Wait();", "t.GetAwaiter().GetResult();"],
+        ["var r = await client.GetAsync(u);", "var ok = result.Success;"],
+    ),
+    "dotnet/async-void": (
+        "Svc.cs",
+        None,
+        ["public async void Save() {}", "async void Run(int x) {}"],
+        ["public async Task Save() {}", "private async void OnClick(object sender, EventArgs e) {}"],
+    ),
+    "dotnet/sql-raw-interpolated": (
+        "Repo.cs",
+        None,
+        ['db.Users.FromSqlRaw($"SELECT * FROM Users WHERE Name = {name}")', 'db.Database.ExecuteSqlRaw("DELETE FROM T WHERE Id=" + id);'],
+        ['db.Users.FromSql($"SELECT * FROM Users WHERE Name = {name}")', 'db.Users.FromSqlRaw("SELECT * FROM Users WHERE Name = {0}", name)'],
+    ),
+    "rails/sql-interpolation": (
+        "app/models/user.rb",
+        None,
+        ["User.where(\"name = '#{params[:name]}'\")", 'scope.order("#{col} DESC")'],
+        ["User.where(name: params[:name])", 'User.where("name = ?", name)'],
+    ),
+    "rails/permit-all": (
+        "app/controllers/users_controller.rb",
+        None,
+        ["User.create(params.permit!)"],
+        ["params.require(:user).permit(:name)", "params.expect(user: [:name])"],
+    ),
+    "rails/html-safe": (
+        "app/helpers/a_helper.rb",
+        None,
+        ['"<b>#{name}</b>".html_safe', "raw(comment.body)"],
+        ["content_tag(:b, name)", "sanitize(comment.body)"],
+    ),
+    "sql-migrations/index-not-concurrent": (
+        "db/migrations/001.sql",
+        None,
+        ["CREATE INDEX idx_a ON t (a);", "create unique index idx_b on t (b);"],
+        ["CREATE INDEX CONCURRENTLY idx_a ON t (a);"],
+    ),
+    "sql-migrations/not-null-without-default": (
+        "db/migrations/002.sql",
+        None,
+        ["ALTER TABLE t ADD COLUMN c int NOT NULL;"],
+        ["ALTER TABLE t ADD COLUMN c int NOT NULL DEFAULT 0;", "ALTER TABLE t ADD COLUMN c int;"],
+    ),
+    "sql-migrations/drop-or-rename": (
+        "db/migrations/003.sql",
+        None,
+        ["ALTER TABLE t DROP COLUMN c;", "ALTER TABLE t RENAME COLUMN a TO b;", "DROP TABLE old_t;"],
+        ["ALTER TABLE t ADD COLUMN c int;"],
+    ),
+    "docker/latest-tag": (
+        "Dockerfile",
+        None,
+        ["FROM python:latest", "FROM --platform=linux/amd64 golang:latest AS build"],
+        ["FROM node:24-alpine", "FROM python:3.14-slim@sha256:abc", "FROM build AS final"],
+    ),
+    "docker/secret-in-env": (
+        "Dockerfile",
+        None,
+        ["ENV DB_PASSWORD=hunter2", "ARG GITHUB_TOKEN"],
+        ["ENV NODE_ENV=production", "ARG VERSION"],
+    ),
+    "terraform/open-ingress": (
+        "main.tf",
+        None,
+        ['  cidr_blocks = ["0.0.0.0/0"]'],
+        ['  cidr_blocks = ["10.0.0.0/8"]'],
+    ),
+    "terraform/hardcoded-secret": (
+        "main.tf",
+        None,
+        ['  password = "supersecret1"'],
+        ["  password = var.db_password", '  password = "${var.p}"'],
+    ),
+    "kubernetes/latest-image": (
+        "k8s/deploy.yaml",
+        None,
+        ["        image: nginx", "        image: nginx:latest"],
+        ["        image: nginx:1.29", "        image: ghcr.io/a/b@sha256:abc"],
+    ),
+    "kubernetes/privileged": (
+        "k8s/deploy.yaml",
+        None,
+        ["          privileged: true", "          allowPrivilegeEscalation: true"],
+        ["          privileged: false", "          allowPrivilegeEscalation: false"],
     ),
 }

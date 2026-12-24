@@ -1,0 +1,20 @@
+[
+ {
+  "id": "index-not-concurrent",
+  "files": "*.sql",
+  "bad": "(?i)^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?!CONCURRENTLY\\b)",
+  "say": "On PostgreSQL this blocks writes while the index builds. Use CREATE INDEX CONCURRENTLY (outside a transaction)."
+ },
+ {
+  "id": "not-null-without-default",
+  "files": "*.sql",
+  "bad": "(?i)ADD\\s+COLUMN\\s+[^;\\n]*\\bNOT\\s+NULL\\b(?![^;\\n]*\\bDEFAULT\\b)",
+  "say": "Adding a NOT NULL column without a default fails on a table with rows. Add it nullable, backfill, then add the constraint."
+ },
+ {
+  "id": "drop-or-rename",
+  "files": "*.sql",
+  "bad": "(?i)\\b(?:DROP\\s+COLUMN|RENAME\\s+COLUMN|DROP\\s+TABLE)\\b",
+  "say": "Old code still uses this during the deploy. Expand and contract over two releases, or say in the PR why it is safe."
+ }
+]

@@ -4,9 +4,12 @@
 # A file with the same name as a built-in one replaces it.
 #
 # It loads when 'version' finds the package, or when any 'match' rule fits:
-#   version: npm:vue | pypi:django | python | go | dart | flutter
+#   version: npm:vue | pypi:django | gem:rails | python | go | dart | flutter | rust | java | dotnet
 #   checked: the newest version you checked this advice with
 #   news: where to read what changed after that
+#   match paths are from the project root: 'Cargo.toml' fits only the root one,
+#   '**/Cargo.toml' fits any depth, and '*' may cross folders ('*.csproj' fits api/Api.csproj).
+#   Leave out 'version' for a stack with no package to read; then only 'match' loads it.
 version: npm:example-framework
 checked: 1.0
 news: https://example.com/changelog

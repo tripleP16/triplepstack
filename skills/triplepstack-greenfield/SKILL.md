@@ -1,10 +1,10 @@
 ---
 name: triplepstack-greenfield
-description: Product discovery interview that turns a new product idea or rough notes into confirmed user flows, testable user stories, and Jira, Linear or GitHub issues. Use when starting a greenfield project, scoping a first version or MVP, or drafting a product's first user stories.
+description: Product discovery interview that turns a new product idea or rough notes into confirmed user flows, testable user stories, and Jira, Linear, GitHub, GitLab or Azure Boards issues. Use when starting a greenfield project, scoping a first version or MVP, or drafting a product's first user stories. Not for features in an existing product (triplepstack-flow) or ranking a backlog that already exists.
 license: MIT
-compatibility: Requires Python 3.9+ (optional git, gh, acli, or tracker MCP for export).
+compatibility: Requires Python 3.9+ (optional git, gh, glab, acli, or tracker MCP for export).
 metadata:
-  version: "0.2.1"
+  version: "0.3.0"
 ---
 
 # triplepstack-greenfield: from an idea to the main user stories
@@ -65,7 +65,7 @@ Run `green check` until it prints READY, then `green show`. Show the user the li
 
 ## 4. Export
 
-When they are happy with the stories, ask: "Where do you want them: Jira, Linear, GitHub Issues, or only the file?" Ask for the project, team or repository too. Then follow `export/<jira|linear|github>.md` in this folder, with `green` as the command.
+When they are happy with the stories, ask: "Where do you want them: Jira, Linear, GitHub Issues, GitLab Issues, Azure Boards, or only the file?" Ask for the project, team or repository too. Then follow `export/<jira|linear|github|gitlab|azure>.md` in this folder, with `green` as the command.
 
 Wait for an explicit yes from the user to the exact list and place that `green export` prints before creating issues—never run `--go <code>` in the same turn without waiting for their answer. Afterwards give the links, and say what is still in `unsure`.
 

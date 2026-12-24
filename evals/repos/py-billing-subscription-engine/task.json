@@ -7,5 +7,6 @@
   "risk": ["payments", "permissions", "concurrency"],
   "checks": ["test"],
   "repo_test_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests"],
-  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"]
+  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"],
+  "symptom_prompt": "Finance and support escalations on the billing engine in billing/: a customer could open another company's invoice, plan changes sometimes charge a few cents more than the plan costs, people are stacking coupons that should not stack, and when the payment provider retries a webhook some invoices get paid twice. Fix it properly and add tests."
 }

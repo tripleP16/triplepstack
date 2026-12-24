@@ -1,0 +1,22 @@
+[
+ {
+  "id": "sql-concat",
+  "files": "*.java *.kt",
+  "bad": "\\.(?:createQuery|createNativeQuery|prepareStatement|executeQuery|executeUpdate|queryForObject|queryForList|update)\\(\\s*\"[^\"\\n]*\"\\s*\\+",
+  "say": "Builds SQL by string concatenation. Use bound parameters."
+ },
+ {
+  "id": "optional-get",
+  "files": "*.java",
+  "not_in": "*Test.java *Tests.java",
+  "bad": "\\b(?:Optional\\.(?:of|ofNullable)\\([^()\\n]*\\)|\\w*(?:[Oo]pt|Optional)\\w*)\\.get\\(\\)",
+  "say": "Optional.get() throws without a message when empty. Use orElseThrow() with a clear exception."
+ },
+ {
+  "id": "kotlin-double-bang",
+  "files": "*.kt",
+  "not_in": "*Test.kt *Tests.kt",
+  "bad": "[\\w)\\]]!!(?![=])",
+  "say": "!! turns a null into a crash far from its cause. Use ?., ?: or requireNotNull with a message."
+ }
+]

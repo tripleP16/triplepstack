@@ -1,0 +1,14 @@
+[
+ {
+  "id": "open-ingress",
+  "files": "*.tf",
+  "bad": "cidr_blocks\\s*=\\s*\\[[^\\]]*\"0\\.0\\.0\\.0/0\"",
+  "say": "Open to the whole internet. Restrict the CIDR unless this is a public load balancer."
+ },
+ {
+  "id": "hardcoded-secret",
+  "files": "*.tf",
+  "bad": "(?i)\\b(?:password|secret|token|access_key|secret_key)\\s*=\\s*\"[^\"$]{6,}\"",
+  "say": "A secret written in the configuration. Read it from a secret manager or a sensitive variable."
+ }
+]

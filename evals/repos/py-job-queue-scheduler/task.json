@@ -7,5 +7,6 @@
   "risk": ["concurrency"],
   "checks": ["test"],
   "repo_test_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests"],
-  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"]
+  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"],
+  "symptom_prompt": "On-call keeps seeing jobs in scheduler/ run twice or get marked done by the wrong worker after a slow worker comes back, failing jobs retry forever instead of ending up somewhere we can see them, and delayed jobs sometimes never run when the queue is busy. Fix it properly and add tests."
 }

@@ -8,5 +8,6 @@
   "checks": ["types", "test"],
   "typecheck_cmd": ["tsc", "--noEmit"],
   "repo_test_cmd": ["node", "--test", "tests/vault.test.ts"],
-  "hidden_verify_cmd": ["node", "--test", "{hidden_dir}/vault.hidden.test.ts"]
+  "hidden_verify_cmd": ["node", "--test", "{hidden_dir}/vault.hidden.test.ts"],
+  "symptom_prompt": "Security review of the document vault in src/: users of one organisation can reach another organisation's files through crafted paths, revoked share links still work in some cases, and batch export returns documents the user should not see. Fix it properly and add tests."
 }

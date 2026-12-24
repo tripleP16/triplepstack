@@ -1,0 +1,30 @@
+{
+  "name": "triplepstack",
+  "owner": {
+    "name": "tripleP16",
+    "url": "https://github.com/tripleP16"
+  },
+  "description": "triplepstack skills, subagents and safety hooks.",
+  "plugins": [
+    {
+      "name": "triplepstack",
+      "source": "./",
+      "description": "Script-verified SWE delivery, greenfield discovery, and legacy migration skills with isolated subagents and PreToolUse safety hooks.",
+      "version": "0.3.0",
+      "license": "MIT",
+      "keywords": [
+        "sdlc",
+        "code-review",
+        "tdd",
+        "pull-request",
+        "jira",
+        "linear",
+        "github",
+        "migration",
+        "agent-skills",
+        "subagents"
+      ],
+      "homepage": "https://github.com/tripleP16/triplepstack"
+    }
+  ]
+}

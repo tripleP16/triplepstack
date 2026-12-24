@@ -8,5 +8,6 @@
   "checks": ["types", "test"],
   "typecheck_cmd": ["tsc", "--noEmit"],
   "repo_test_cmd": ["node", "--test", "tests/inventory.test.ts"],
-  "hidden_verify_cmd": ["node", "--test", "{hidden_dir}/inventory.hidden.test.ts"]
+  "hidden_verify_cmd": ["node", "--test", "{hidden_dir}/inventory.hidden.test.ts"],
+  "symptom_prompt": "The inventory service in src/ oversells: an order that fails halfway leaves stock held, reservations that time out never give the stock back, two checkouts at once can both win, and cancelling twice puts stock back twice. Fix it properly and add tests."
 }

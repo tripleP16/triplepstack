@@ -29,6 +29,30 @@
     {
       "name": "release-notes-writer",
       "description": "Draft customer-facing changelogs, release blog posts, and Slack launch announcements from merged PR titles. Use when writing product release communications."
+    },
+    {
+      "name": "pr-description-writer",
+      "description": "Write a pull request title and description from the current branch's commits and diff. Use when the user wants PR text written for work that is already done."
+    },
+    {
+      "name": "commit-message-helper",
+      "description": "Write conventional commit messages for staged changes. Use when the user asks for a commit message."
+    },
+    {
+      "name": "tdd-coach",
+      "description": "Teach test-driven development with small katas and explain red-green-refactor. Use when the user wants to learn or practice TDD."
+    },
+    {
+      "name": "code-explainer",
+      "description": "Explain what a function, file or module does in plain language, with a call graph. Use when the user asks how existing code works."
+    },
+    {
+      "name": "product-roadmap-planner",
+      "description": "Prioritize an existing product backlog into quarterly roadmap themes with RICE scores. Use when ranking features that already exist as tickets."
+    },
+    {
+      "name": "dependency-upgrader",
+      "description": "Bump package versions, read changelogs and fix the resulting compile errors. Use when upgrading libraries or frameworks to a newer version."
     }
   ],
   "cases": [
@@ -205,6 +229,76 @@
       "category": "negative",
       "expected": null,
       "prompt": "Write a two-sentence release announcement for our team Slack channel."
+    },
+    {
+      "id": "near-pr-text-only",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "My branch is pushed and done. Just write the PR title and description from the commits.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-commit-message",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Give me a conventional commit message for what I have staged.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-tdd-lesson",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Teach me red-green-refactor with a tiny string-calculator kata.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-explain-code",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Explain what src/billing/proration.py does and who calls it.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-roadmap",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Rank our existing Linear backlog into Q1 roadmap themes with RICE scores.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-dep-bump",
+      "category": "boundary",
+      "expected": null,
+      "prompt": "Bump lodash to the latest version and fix the type errors it causes.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-flow-tdd-fix",
+      "category": "boundary",
+      "expected": "triplepstack-flow",
+      "prompt": "Fix the pagination off-by-one: write the failing test first, then the fix, and give me a draft PR.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-flow-review-branch",
+      "category": "boundary",
+      "expected": "triplepstack-flow",
+      "prompt": "Before I open the PR, review my branch with a fresh pair of eyes and fix what you find.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-greenfield-new-product",
+      "category": "boundary",
+      "expected": "triplepstack-greenfield",
+      "prompt": "We have no backlog yet for our new clinic-booking product. Interview me and write the first stories.",
+      "near_neighbour": true
+    },
+    {
+      "id": "near-migration-rewrite",
+      "category": "boundary",
+      "expected": "triplepstack-migration",
+      "prompt": "Before we rewrite the old Perl billing scripts in Go, find every rule they enforce so nothing is lost.",
+      "near_neighbour": true
     }
   ]
 }

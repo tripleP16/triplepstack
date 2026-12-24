@@ -1,0 +1,20 @@
+[
+ {
+  "id": "sql-interpolation",
+  "files": "*.rb",
+  "bad": "\\.(?:where|order|having|joins|find_by_sql|select|pluck|group)\\(\\s*\"[^\"\\n]*#\\{",
+  "say": "Interpolates values into SQL. Use hash conditions or ? placeholders."
+ },
+ {
+  "id": "permit-all",
+  "files": "*.rb",
+  "bad": "\\bparams\\.permit!",
+  "say": "permit! allows every attribute (mass assignment). Permit only the expected keys, or use params.expect."
+ },
+ {
+  "id": "html-safe",
+  "files": "*.rb *.erb",
+  "bad": "\\.html_safe\\b|<%==|\\braw\\(",
+  "say": "Marks text as safe HTML. If any part came from a user, it is an XSS hole: let ERB escape it, or sanitize it."
+ }
+]

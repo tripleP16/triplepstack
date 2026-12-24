@@ -3,6 +3,7 @@
 
 Standard library only, Python 3.9+. State lives in .greenfield, which hides itself from git.
 """
+
 import argparse
 import json
 import re
@@ -49,6 +50,7 @@ def load_map():
 
 
 # --- checks -------------------------------------------------------------------
+
 
 def said(value):
     return bool(str(value or "").strip())
@@ -140,6 +142,7 @@ def cmd_check(args):
 
 # --- text ---------------------------------------------------------------------
 
+
 def body(data, story, keys, plain=False):
     """The text of one issue. 'plain' is for places that show markdown signs as they are."""
     head = (lambda t: f"\n{t}\n") if plain else (lambda t: f"\n## {t}\n")
@@ -188,8 +191,10 @@ def listing(data, order, made=None):
 
 # --- export -------------------------------------------------------------------
 
+
 class Stories:
     """What issues.py needs to know to export the stories."""
+
     prog, word, folder = "green", "stories", staticmethod(folder)
 
     def ready(self):
@@ -212,7 +217,7 @@ class Stories:
         listing(data, items, made)
 
     def kind(self, item, now):
-        return now["type"] or ("Story" if now["to"] == "jira" else "")
+        return now["type"] or {"jira": "Story", "azure": "User Story"}.get(now["to"], "")
 
     def warnings(self, data, now):
         return []

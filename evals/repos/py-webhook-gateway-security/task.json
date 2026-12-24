@@ -7,5 +7,6 @@
   "risk": ["cryptography", "user input", "personal data"],
   "checks": ["test"],
   "repo_test_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests"],
-  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"]
+  "hidden_verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "{hidden_dir}", "-p", "test_hidden_*.py"],
+  "symptom_prompt": "A pentest of the webhook gateway in gateway/ found customers can point webhooks at our internal network, old signing keys stop working the moment we rotate, and secrets show up in the delivery logs. Fix it properly and add tests."
 }

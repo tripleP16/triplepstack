@@ -1,0 +1,23 @@
+# Reruns the project's locked checks on every merge request with `flow verify`, trusting no file an agent wrote.
+# Include from .gitlab-ci.yml (include: local: ci/flow-verify.yml) after copying it there. Prerequisites:
+#   1. .triplepstack/settings.json names the checks under "commands" (flow verify runs only those).
+#   2. Use an image with the project's toolchain, and add its setup to before_script.
+#   3. Pin TRIPLEPSTACK_REF to a release commit you have read, not a branch.
+flow-verify:
+  stage: test
+  image: python:3.12
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    TRIPLEPSTACK_REF: v0.3.0  # replace with the full commit SHA of the release you checked
+  before_script:
+    # The project's own setup goes here, for example: npm ci, pip install -r requirements.txt, go mod download.
+    - git init -q /tmp/triplepstack
+    - git -C /tmp/triplepstack fetch -q --depth 1 https://github.com/tripleP16/triplepstack "$TRIPLEPSTACK_REF"
+    - git -C /tmp/triplepstack checkout -q FETCH_HEAD
+  script:
+    - python3 /tmp/triplepstack/skills/triplepstack-flow/scripts/flow.py verify --json flow-verify.json
+  artifacts:
+    when: always
+    paths:
+      - flow-verify.json
