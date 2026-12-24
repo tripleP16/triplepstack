@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keeps the skill's folder clean
 
-from gates import GATES, cmd_check, is_noop_cmd, latest, weakened_tests
+from gates import GATES, cmd_check, is_noop_cmd, weakened_tests
 from git_ops import (
     DEFAULTS,
     MODES,
@@ -464,9 +464,17 @@ def cmd_status(args):
         has_checklist = bool(brief.get("checklist"))
         has_repro = any(r.get("kind") == "repro" for r in runs)
         needed_checks = brief.get("checks", [])
-        fresh_checks = sum(
-            1 for kind in needed_checks if (run := latest(runs, kind)) and not run["exit"] and run["tree"] == tree and not is_noop_cmd(run.get("command"))
-        )
+        locked = locked_commands(root, brief)
+
+        def fresh(kind):
+            # the same test as the proof gate: the locked command, passing on this code, and for tests showing tests ran
+            matching = [r for r in runs if r.get("kind") == kind and same_command(r.get("command"), locked.get(kind))]
+            run = matching[-1] if matching else None
+            if not run or run["exit"] or run["tree"] != tree or is_noop_cmd(run.get("command")):
+                return False
+            return kind != "test" or (run.get("shows_tests") is not False and not run.get("shows_failures"))
+
+        fresh_checks = sum(1 for kind in needed_checks if fresh(kind))
         has_check_run = any(r.get("kind") in needed_checks for r in runs)
 
     current_stage = None

@@ -573,18 +573,21 @@ def detect_commands(root):
     py_tests = any((root / name).exists() for name in ("pytest.ini", "conftest.py", "tests/conftest.py")) or "[tool.pytest" in pyproject
     requirements = " ".join(f.read_text(encoding="utf-8", errors="ignore") for f in root.glob("requirements*.txt") if f.is_file())
     py_tests = py_tests or bool(re.search(r"(?m)^\s*[\"']?pytest\b", pyproject + "\n" + requirements))
+    # A project managed by uv, Poetry or PDM runs its tools inside its own environment, not the system's python3.
+    managed = next((tool for lock, tool in (("uv.lock", "uv run"), ("poetry.lock", "poetry run"), ("pdm.lock", "pdm run")) if (root / lock).is_file()), "")
+    py = f"{managed} " if managed else ""
     if "test" not in found and py_tests:
-        found["test"] = "python3 -m pytest -q"
+        found["test"] = f"{py}pytest -q" if managed else "python3 -m pytest -q"
     if "test" not in found:
         # No pytest anywhere: the standard library's runner, on the folder that holds the test_*.py files.
         folder = next((name for name in ("tests", "test") if any((root / name).glob("test*.py"))), None)
         if folder:
             top = " -t ." if (root / folder / "__init__.py").is_file() else ""
-            found["test"] = f"python3 -m unittest discover -s {folder}{top}"
+            found["test"] = f"{py}python -m unittest discover -s {folder}{top}" if managed else f"python3 -m unittest discover -s {folder}{top}"
     if "lint" not in found and ("[tool.ruff" in pyproject or (root / "ruff.toml").is_file() or (root / ".ruff.toml").is_file()):
-        found["lint"] = "ruff check ."
+        found["lint"] = f"{py}ruff check ."
     if "types" not in found and ("[tool.mypy" in pyproject or (root / "mypy.ini").is_file()):
-        found["types"] = "mypy ."
+        found["types"] = f"{py}mypy ."
     if (root / "go.mod").is_file():
         found.setdefault("test", "go test ./...")
         found.setdefault("lint", "go vet ./...")

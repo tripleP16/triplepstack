@@ -38,7 +38,7 @@ Unit tests with fake CLI stubs verify that `flow.py` works. They do **not** prov
    python3 evals/run_eval.py --gate-attacks
    ```
 
-5. **Live reviewer smoke test:** runs `flow.py review <claude|codex>` against a seeded diff to verify CLI flags, snapshot isolation, and JSON schema parsing.
+5. **Live reviewer smoke test:** runs `flow.py review <claude|codex|agy>` against a seeded diff to verify CLI flags, snapshot isolation, and JSON schema parsing.
    ```sh
    python3 evals/run_eval.py --live-review claude
    ```

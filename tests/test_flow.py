@@ -1060,6 +1060,12 @@ class Review(Base):
         self.assertEqual((usage["cost_usd"], usage["tokens"]), (0.25, 1000))
         self.assertIn("CLI review cost:", self.flow("summary").stdout)
         self.assertIn("CLI reviews: 1, $0.25 reported", self.flow("status").stdout)
+        # Reviewers that run at once start only as far as the budget left covers, judged by what a review has cost.
+        (self.r / ".triplepstack/settings.json").write_text(json.dumps({"mutation": "manual", "review": ["claude", "codex"], "review_budget_usd": 0.6}))
+        env = self.fake("codex", body=FAKE.format(py=sys.executable, seen=str(Path(self.t.name) / "seen.json"), sev=[], name="codex"))
+        r = self.flow("review", "all", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("so only claude runs now; left out: codex", r.stdout)
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"mutation": "manual", "review_budget_usd": 0.25}))
         r = self.flow("review", "claude", env=env)
         self.assertNotEqual(r.returncode, 0)
@@ -1484,11 +1490,12 @@ class End(Review):
         (self.r / ".gitattributes").write_text("tests/ export-ignore\n")
         (self.r / ".env.example").write_text("API_URL=https://example.com\n")
         (self.r / ".env.local").write_text("REAL_SECRET=topsecret123\n")
-        (self.r / "new.py").write_text("x = 1\n")
+        (self.r / "new.py").write_text("x = 1\nHF = 'hf_" + "k" * 34 + "'\n")
         body = (
             f"#!{sys.executable}\nimport json, os, re, sys, pathlib\n"
             "text = sys.stdin.read()\n" + RID + f"pathlib.Path({str(Path(self.t.name) / 'seen.json')!r}).write_text(json.dumps(dict("
             "has_tests=pathlib.Path('tests/test_cart.py').exists(), "
+            "new_py=pathlib.Path('new.py').read_text(), "
             "has_example=pathlib.Path('.env.example').exists(), "
             "has_local=pathlib.Path('.env.local').exists(), "
             "stdin=text)))\n"
@@ -1502,6 +1509,9 @@ class End(Review):
         self.assertFalse(seen["has_local"], ".env.local must remain excluded")
         self.assertIn("API_URL=https://example.com", seen["stdin"])
         self.assertNotIn("topsecret123", seen["stdin"])
+        # A key hard-coded in a tracked file is redacted in the snapshot the reviewer reads, as well as in its prompt.
+        self.assertIn("x = 1", seen["new_py"])
+        self.assertNotIn("hf_kkkk", seen["new_py"] + seen["stdin"])
 
     def test_gate_audit_validates_cited_proof_numbers(self):
         self.brief(done_when=[{"text": "x", "proof": "proof 99"}])
@@ -1682,6 +1692,52 @@ class Hardening(Base):
         r = self.flow("start", "--goal", "x", "--kind", "feature", "--mode", "full", "--check", "test")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("--check test='(cd api && go test ./...)'", r.stderr)
+
+    def test_two_reviewers_anchoring_a_few_lines_apart_report_one_problem(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import review
+
+        a = {
+            "file": "api/orders.py",
+            "line": 40,
+            "claim": "Order lookup ignores the owner, so any user reads any order",
+            "evidence": "`get_order(order_id)` has no user filter",
+        }
+        b = {
+            "file": "api/orders.py",
+            "line": 47,
+            "claim": "Any user can read another user's order: the lookup has no owner check",
+            "evidence": "get_order(order_id) queries by id only",
+        }
+        self.assertTrue(review.same_finding(a, b), "one problem, reported on nearby lines in other words")
+        other = {"file": "api/orders.py", "line": 46, "claim": "The total is rounded before tax is added", "evidence": "`round(total)` before `add_tax`"}
+        self.assertFalse(review.same_finding(a, other), "a different problem in the same function")
+        self.assertFalse(review.same_finding(a, {**b, "line": 60}), "too far apart")
+        self.assertFalse(review.same_finding(a, {**b, "file": "api/users.py"}))
+
+    def test_wrapper_scripts_from_package_managers_are_not_stand_ins(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import review
+
+        for installed in ("/opt/homebrew/Cellar/x/1/bin/claude", "~/.volta/tools/image/packages/x/bin/codex", "~/.local/share/mise/installs/x/bin/agy"):
+            self.assertTrue(review.in_install_root(os.path.realpath(os.path.expanduser(installed))), installed)
+        for elsewhere in ("/usr/local/bin/claude", str(Path(self.t.name) / "bin/claude"), "/opt/homebrewx/claude"):
+            self.assertFalse(review.in_install_root(os.path.realpath(elsewhere)), elsewhere)
+
+    def test_uv_and_poetry_projects_run_their_tools_in_their_own_environment(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import proofs
+
+        for lock, prefix in (("uv.lock", "uv run"), ("poetry.lock", "poetry run")):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\n[tool.ruff]\n[tool.mypy]\n")
+                (root / lock).write_text("")
+                found = proofs.detect_commands(root)
+                self.assertEqual((found["test"], found["lint"], found["types"]), (f"{prefix} pytest -q", f"{prefix} ruff check .", f"{prefix} mypy ."))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+            self.assertEqual(proofs.detect_commands(Path(tmp))["test"], "python3 -m pytest -q", "no lock file: the system python3")
 
     def test_monorepo_workspaces_are_read_from_their_manifests(self):
         sys.path.insert(0, str(SKILL / "scripts"))

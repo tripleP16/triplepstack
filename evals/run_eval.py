@@ -612,7 +612,7 @@ def run_activation_eval(out_path, model="", trials=1, max_budget_usd=0.5, transc
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="validate the routing cases and run the gate attacks, without live API calls")
-    parser.add_argument("--live-review", choices=("claude", "codex"), help="live smoke test of flow.py review <provider>")
+    parser.add_argument("--live-review", choices=("claude", "codex", "agy"), help="live smoke test of flow.py review <provider>")
     parser.add_argument("--trigger-eval", action="store_true", help="validate (with --dry-run) or execute (with --provider) skill routing evals")
     parser.add_argument("--activation-eval", action="store_true", help="real Skill activation in headless Claude Code with a competitor plugin loaded")
     parser.add_argument(

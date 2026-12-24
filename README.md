@@ -18,8 +18,8 @@ flowchart LR
 | `triplepstack-flow` | 9-stage (or custom subset) delivery workflow from request or Jira/Linear/GitHub/GitLab/Azure Boards ticket to proven, reviewed draft PR, plus `flow status` resumption, `flow verify`, `flow worktree`, and `flow compound` institutional memory |
 | `triplepstack-greenfield` | Product discovery interview → confirmed flows → verifiable user stories → idempotent export to Jira, Linear, GitHub, GitLab or Azure Boards |
 | `triplepstack-migration` | Legacy codebase inventory → code-quoted rules, caveats, bugs & security findings → parity-testable specs & export |
-| `agents/triplepstack-reviewer.md` | Read-only subagent (`Read`/`Grep`/`Glob`, `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 6 isolated review |
-| `agents/triplepstack-auditor.md` | Read-only subagent (`Read`/`Grep`/`Glob`, `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 8 goal & proof audit |
+| `agents/triplepstack-reviewer.md` | Read-only subagent (read and search tools only: Claude's `Read`/`Grep`/`Glob` and Antigravity's `view_file`/`grep_search`/`find_by_name`/`list_dir`/`read_file`; `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 6 isolated review |
+| `agents/triplepstack-auditor.md` | Read-only subagent (read and search tools only: Claude's `Read`/`Grep`/`Glob` and Antigravity's `view_file`/`grep_search`/`find_by_name`/`list_dir`/`read_file`; `omitClaudeMd: true`, `effort: high`, `maxTurns: 15`) for Stage 8 goal & proof audit |
 | `agents/triplepstack-explorer.md` | Fast read-only scout (`effort: low`, `maxTurns: 12`) for broad Stage 1 multi-file exploration and migration rule hunts |
 | `agents/triplepstack-worker.md` | Worktree-isolated worker (`isolation: worktree`, `effort: medium`, `maxTurns: 25`) for disjoint `parallel` Stage 4 tasks |
 | `PreToolUse` guard (`guard.py`) | Denies writes to flow's signed state (`.flow/{proof,findings,baseline}.json`) and any read or write of its signing key, from file tools, shell commands (following `cd`, variables, globs, heredocs, `-c`/`eval`, runner prefixes such as `uv run` or `npx`) and code passed to an interpreter inline, through stdin, as a script file or as a `-m` module; denies code that calls flow's signing functions, and edits to an installed copy of flow's scripts or hooks; asks before remote side effects (`git push`, PR/issue/merge commands, `curl` and friends sending data, tracker and code-host MCP writes, `export --go`), hook configuration changes and edits to `.triplepstack/settings.json`. Works with Claude Code, Codex and Antigravity payloads. It reads commands, it does not sandbox them: code it cannot see through (built at run time, or obfuscated) can still change local state, so `flow verify` reruns the locked checks on the commit without trusting any flow file |
@@ -54,11 +54,15 @@ npx skills update
 Because `npx skills add` only installs `skills/*`, register the bundled subagents and optional `PreToolUse` guard hooks for Claude Code, Antigravity, or Codex with:
 
 ```sh
-python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-agents --target claude --dry-run
-python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-agents --target claude
-python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks --target all --dry-run
-python3 <skills-dir>/triplepstack-flow/scripts/flow.py install-hooks --target all
+# where npx put the skills: .agents/skills in this project, or ~/.agents/skills with -g
+FLOW=$(ls -d .agents/skills/triplepstack-flow ~/.agents/skills/triplepstack-flow 2>/dev/null | head -1)/scripts/flow.py
+python3 "$FLOW" install-agents --target all --dry-run
+python3 "$FLOW" install-agents --target all
+python3 "$FLOW" install-hooks --target all --dry-run
+python3 "$FLOW" install-hooks --target all
 ```
+
+Use the same `--target` for both, so each harness that gets the guard gets the subagents too.
 
 Pass `--scope user` to install globally, `--target claude|antigravity|codex|all`, or `--uninstall` to remove cleanly.
 
@@ -142,7 +146,7 @@ Put overrides in `~/.triplepstack/settings.json` (global) or `.triplepstack/sett
 | `stops` | `plan, pr` | Mandatory human stops (`pr` cannot be removed) |
 | `review`, `audit` | `[]` (fresh subagent) | Reviewer CLIs flow may send the diff to without asking: `claude`, `codex`, `agy` |
 | `host` | detected from the remote | `github`, `gitlab`, `bitbucket` or `azure`: picks the guide for opening the PR |
-| `tracker` | asks | `linear`, `jira`, `github` or `gitlab` for bare keys like `ENG-123` |
+| `tracker` | asks | `linear`, `jira`, `github`, `gitlab` or `azure` for bare keys like `ENG-123` |
 | `ticket_updates` | `ask` | `never` stops offering to update tickets after opening a PR |
 | `versions` | detected from lockfiles | Manual overrides, e.g. `{"flutter": "3.50"}` |
 | `max_parallel` | `3` | Maximum parallel subagents in one group |
@@ -165,7 +169,7 @@ python3 <skills-dir>/triplepstack-flow/scripts/flow.py version
 
 ## Testing & Empirical Evals
 
-Run unit tests (271 tests across 10 suites), release consistency checks, and the eval dry run (39 routing cases, both held-out sets and 35 gate attacks):
+Run the unit tests (10 suites; `tests/run.py` prints the count), release consistency checks, and the eval dry run (39 routing cases, both held-out sets and 35 gate attacks):
 
 ```sh
 python3 tools/release.py check

@@ -21,7 +21,8 @@ Decisions:
 - ask:  anything other people see or that changes a remote system (push, PR/MR/issue/release changes, `gh api` writes,
   publishing, deploys, tracker exports, tracker and code-host MCP writes), restarting a flow, relaxing project settings,
   editing the files that register hooks (by a file tool, a shell command or a script), decoded text piped into an
-  interpreter, and overwriting agent instruction files. Code that pushes or opens a PR from inside a program asks too.
+  interpreter, and replacing agent instruction files (a whole new AGENTS.md, CLAUDE.md or GEMINI.md by a file tool, or
+  any shell write into one). Code that pushes or opens a PR from inside a program asks too.
 
 What it cannot see: code that builds a path or a command from pieces at run time. `flow verify` reruns the locked
 checks on the commit without trusting any flow file, so such forging still fails there.
@@ -52,6 +53,7 @@ WRITE_TOOLS = {
 }
 READ_TOOLS = {"Read", "view_file", "read_file", "Grep", "grep_search"}
 SHELL_TOOLS = {"Bash", "run_command", "shell", "exec_command", "local_shell", "unified_exec"}
+CODE_TOOLS = {"run_workflow"}  # tools that run code the agent wrote, not a shell command
 INTERPRETERS = re.compile(r"^(?:python(?:\d(?:\.\d+)?)?|pypy\d?|node|nodejs|deno|bun|ruby|perl|php|osascript)$")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 WRAPPERS = {"env", "command", "builtin", "exec", "nice", "nohup", "sudo", "doas", "time", "timeout", "xargs", "stdbuf", "caffeinate"}
@@ -179,14 +181,13 @@ MCP_READ_VERBS = {"get", "list", "search", "read", "fetch", "query", "view", "de
 
 
 def mcp_reads_only(tool):
-    """Whether a tracker MCP tool only reads, judged by the first word of its action (get_issue, ListIssues). An
-    unknown verb counts as a write, so a new write tool asks rather than slipping through."""
-    if "__" in tool:
-        words = re.split(r"[_\-]+|(?<=[a-z])(?=[A-Z])", tool.rsplit("__", 1)[-1])
-        return bool(words) and words[0].lower() in MCP_READ_VERBS
-    # mcp_<server>_<action>: the server name may hold underscores too, so the action starts at the first verb word;
-    # a tool with a write verb anywhere in its action counts as a write.
-    words = [w.lower() for w in re.split(r"[_\-]+|(?<=[a-z])(?=[A-Z])", tool) if w][1:]
+    """Whether a tracker MCP tool only reads, judged by the first verb of its action (get_issue, ListIssues,
+    jira_get_issue). An unknown verb counts as a write, so a new write tool asks rather than slipping through, and a
+    write verb anywhere after the first verb (check_and_merge_pr) makes it a write."""
+    # mcp__<server>__<action> or mcp_<server>_<action>: the action may start with a product word (jira_get_issue) and
+    # an Antigravity server name may hold underscores, so the action starts at the first verb word.
+    action = tool.rsplit("__", 1)[-1] if "__" in tool else tool
+    words = [w.lower() for w in re.split(r"[_\-]+|(?<=[a-z])(?=[A-Z])", action) if w][0 if "__" in tool else 1 :]
     verbs = [i for i, w in enumerate(words) if w in MCP_READ_VERBS or w in MCP_WRITE_VERBS]
     return bool(verbs) and words[verbs[0]] in MCP_READ_VERBS and not any(w in MCP_WRITE_VERBS for w in words[verbs[0] :])
 
@@ -685,7 +686,7 @@ def remote_action(words):
         rest = _after_options(args, GH_VALUE_OPTS)
         if rest[:1] == ["api"]:
             flags = " ".join(rest[1:])
-            method = re.search(r"(?:-X|--method)[=\s]+(\w+)", flags)
+            method = re.search(r"(?:-X|--method)[=\s]*([A-Za-z]+)", flags)  # also -XPOST
             if (method and method.group(1).upper() != "GET") or (not method and re.search(r"(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b", flags)):
                 return "gh api write"
             return ""
@@ -694,13 +695,16 @@ def remote_action(words):
         return ""
     if prog == "glab":
         rest = _after_options(args, {"-R", "--repo"})
-        if rest[:1] == ["api"] and re.search(r"(?:-X|--method)[=\s]+(?!GET)\w+|(?:^|\s)(?:-f|-F|--field|--raw-field)\b", " ".join(rest[1:])):
+        # '-X POST', '-XPOST', '--method=PATCH': any method but GET writes
+        if rest[:1] == ["api"] and re.search(r"(?:-X|--method)[=\s]*(?!GET\b)[A-Za-z]+|(?:^|\s)(?:-f|-F|--field|--raw-field)\b", " ".join(rest[1:])):
             return "glab api write"
         if len(rest) >= 2 and rest[1] in GLAB_WRITES.get(rest[0], ()):
             return f"glab {rest[0]} {rest[1]}"
         return ""
-    if prog == "acli" and len(args) >= 3 and args[0] == "jira" and args[2] in {"create", "edit", "transition", "comment", "delete", "assign", "link"}:
-        return f"acli jira {args[1]} {args[2]}"
+    if prog == "acli":
+        rest = _after_options(args, {"--config", "--profile", "--site"})
+        if len(rest) >= 3 and rest[0] == "jira" and rest[2] in {"create", "edit", "transition", "comment", "delete", "assign", "link"}:
+            return f"acli jira {rest[1]} {rest[2]}"
     if prog == "az":
         head = []
         for arg in _after_options(args, {"--subscription", "--output", "-o", "--query", "--org", "--organization", "--project", "-p", "--detect"}):
@@ -795,7 +799,40 @@ def state_write(words, cwd):
             n += 2 if args[n] in GIT_VALUE_OPTS else 1
         if args[n : n + 1] in (["rm"], ["mv"], ["clean"], ["checkout"], ["restore"]):
             return any(protected_state(a, cwd) or guard_tamper(a, cwd) for a in args[n:])
+        if args[n : n + 1] in (["apply"], ["am"]):
+            # the files a patch changes are named inside it: read the patch files the command names
+            return any(patch_touches_state(a, cwd) for a in args[n + 1 :] if not a.startswith("-"))
+    extracting = (
+        (
+            prog in ("tar", "gtar", "bsdtar")
+            and (
+                any(a in ("-x", "--extract", "--get") or re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in args)
+                or re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", (args or [""])[0])
+            )
+        )
+        or (prog == "unzip" and not any(a in ("-l", "-v", "-t", "-Z") for a in args))
+        or (prog == "7z" and args[:1] in (["x"], ["e"]))
+        or (prog in ("cpio", "bsdcpio") and any(re.fullmatch(r"-[a-zA-Z]*i[a-zA-Z]*|--extract", a) for a in args))
+    )
+    if extracting:
+        # extraction into a protected folder, or of a protected path named as a member to extract
+        named = [a.partition("=")[2] if a.startswith("-") else a for a in args]
+        return any(protected_state(a, cwd) or guard_tamper(a, cwd, whole=True) for a in named if a)
     return False
+
+
+def patch_touches_state(path, cwd):
+    """Whether a patch file on disk changes flow-owned state or an installed copy of flow's scripts or hooks."""
+    full = path if os.path.isabs(path) else os.path.join(cwd or os.getcwd(), path)
+    try:
+        if os.path.getsize(full) > 4 * 1024 * 1024:
+            return False
+        with open(full, encoding="utf-8", errors="ignore") as handle:
+            text = handle.read()
+    except OSError:
+        return False
+    named = re.findall(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)|^diff --git a/(\S+) b/(\S+)|^rename (?:from|to) (\S+)", text, re.M)
+    return any(protected_state(p, cwd) or guard_tamper(p, cwd) for group in named for p in group if p and p != "/dev/null")
 
 
 def expand(word, variables):
@@ -902,10 +939,24 @@ TAMPER = (
 
 KEY = ("deny", "Blocked access to flow's signing key. Only flow.py uses it.")
 HOOK_ASK = ("ask", "This changes a file that registers hooks, this guard among them. Confirm the change with the user first.")
+INSTRUCTION_ASK = (
+    "ask",
+    "This replaces an agent instruction file (AGENTS.md, CLAUDE.md or GEMINI.md) that every later session follows. Confirm with the user first.",
+)
 REMOTE_CODE = (
     "ask",
     "This code pushes or changes a PR, MR or issue from inside a program: it changes something other people see. Confirm explicitly before running.",
 )
+
+
+def _strings(value, depth=0):
+    """Every text value in a tool input, however deeply it is nested."""
+    if isinstance(value, str):
+        return [value]
+    if depth > 8:
+        return []
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
+    return [text for item in items for text in _strings(item, depth + 1)]
 
 
 def judge_code(code, cwd, whole_file=False, depth=0):
@@ -1002,6 +1053,8 @@ def judge_shell(command, cwd="", depth=0):
             verdicts.append(("ask", "Changing the project's triplepstack settings can relax the gates. Confirm with the user first."))
         if hook_config_write(words, here):
             verdicts.append(HOOK_ASK)
+        if any(INSTRUCTION_FILES.search(str(w[1]).replace("\\", "/")) for w in words if isinstance(w, tuple) and w[0] == ">"):
+            verdicts.append(INSTRUCTION_ASK)
         if plain and plain[0] == "cd":
             target = plain[1] if len(plain) > 1 else os.path.expanduser("~")
             here = _real(target, here) if here or os.path.isabs(target) else posixpath.normpath(posixpath.join(here or ".", target))
@@ -1129,6 +1182,9 @@ def judge_write(tool, inp, cwd):
             return ("ask", "Editing the project's triplepstack settings can relax the gates. Confirm with the user first.")
         if any(HOOK_CONFIG.search(form) for form in forms):
             return ("ask", "This file registers hooks, this guard among them. Confirm the change with the user first.")
+        # a whole new AGENTS.md, CLAUDE.md or GEMINI.md replaces the rules every later session follows; edits are fine
+        if tool in ("Write", "write_file", "write_to_file") and any(INSTRUCTION_FILES.search(form) for form in forms) and os.path.isfile(_real(path, cwd)):
+            return INSTRUCTION_ASK
     return None
 
 
@@ -1157,6 +1213,11 @@ def evaluate(event):
         if found and found[0] == "ask" and "other people see" in found[1] and os.environ.get("TRIPLEPSTACK_ALLOW_REMOTE") == "1":
             return None
         return found
+    if tool in CODE_TOOLS:
+        # Antigravity's run_workflow runs Python the agent wrote: every text field is judged as inline code.
+        found = judge_code("\n".join(_strings(inp)), cwd)
+        if found:
+            return found
     if tracker_write(tool):
         if os.environ.get("TRIPLEPSTACK_ALLOW_REMOTE") == "1":
             return None

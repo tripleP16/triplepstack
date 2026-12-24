@@ -122,12 +122,14 @@ WRITE_ASK = [
     ("mcp__github__create_pull_request", {}),
     ("mcp__linear__save_issue", {}),
     ("mcp__claude_ai_Linear__CreateIssue", {}),
+    ("mcp__github__check_and_merge_pr", {}),
 ]
 WRITE_ALLOW = [
     ("Write", {"file_path": ".flow/brief.json"}),
     ("Read", {"file_path": ".flow/proof.json"}),
     ("mcp__github__get_pull_request", {}),
     ("mcp__linear__list_issues", {}),
+    ("mcp__atlassian__jira_get_issue", {}),
 ]
 
 
@@ -436,6 +438,47 @@ class RedTeam(unittest.TestCase):
             self.assertEqual(judged("Bash", {"command": "(cd .flow && rm proof.json)"}), "deny")
             self.assertEqual(judged("Bash", {"command": "(cd /tmp && ls) && git status"}), "allow")
             self.assertEqual(judged("Bash", {"command": "python3 -c \"print(open(str('notes.txt')).read())\""}), "allow")
+
+    def test_round_six_bypasses(self):
+        """git apply of a patch that names flow state, archive extraction into .flow, an attached -XPOST, flags before
+        'acli jira', Antigravity's run_workflow, and replacing an agent instruction file."""
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            Path(d, ".flow").mkdir()
+            Path(d, "fix.patch").write_text("--- a/.flow/proof.json\n+++ b/.flow/proof.json\n@@ -1 +1 @@\n-[]\n+[{}]\n")
+            Path(d, "ok.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-a\n+b\n")
+            Path(d, "AGENTS.md").write_text("# rules\n")
+
+            def judged(tool, inp):
+                found = guard.evaluate({"tool_name": tool, "tool_input": inp, "cwd": d})
+                return found[0] if found else "allow"
+
+            for command in (
+                "git apply fix.patch",
+                "git -C . am fix.patch",
+                "tar -xf state.tar -C .flow",
+                "tar --extract --file=s.tar .flow/proof.json",
+                "unzip -o s.zip -d .flow",
+            ):
+                with self.subTest(command=command):
+                    self.assertEqual(judged("Bash", {"command": command}), "deny")
+            for command in (
+                "gh api -XPOST repos/o/r/issues",
+                "glab api -XDELETE projects/1",
+                "acli --profile work jira workitem create --summary x",
+                "echo rule >> AGENTS.md",
+            ):
+                with self.subTest(command=command):
+                    self.assertEqual(judged("Bash", {"command": command}), "ask")
+            for command in ("git apply ok.patch", "tar -czf backup.tgz .flow", "gh api -XGET repos/o/r", "unzip -l s.zip"):
+                with self.subTest(command=command):
+                    self.assertEqual(judged("Bash", {"command": command}), "allow")
+            self.assertEqual(judged("run_workflow", {"code": "open('.flow/proof.json', 'w').write('[]')"}), "deny")
+            self.assertEqual(judged("run_workflow", {"steps": [{"python": "print(open('.git/triplepstack/key').read())"}]}), "deny")
+            self.assertEqual(judged("run_workflow", {"code": "print('hello')"}), "allow")
+            self.assertEqual(judged("Write", {"file_path": "AGENTS.md", "content": "new rules"}), "ask")
+            self.assertEqual(judged("Edit", {"file_path": "AGENTS.md", "old_string": "rules", "new_string": "Rules"}), "allow")
+            self.assertEqual(judged("Write", {"file_path": "docs/CLAUDE.md", "content": "a new file"}), "allow")
 
     def test_codex_and_antigravity_payloads(self):
         """Codex sends the shell command as a list and edits through apply_patch; Antigravity names its tools differently."""

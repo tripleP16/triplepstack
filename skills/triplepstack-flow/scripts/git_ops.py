@@ -84,7 +84,7 @@ SECRET_TEXT = re.compile(
     r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
     # AWS temporary keys, webhook signing secrets, Linear, Atlassian, npm and PyPI tokens
     r"|\bASIA[0-9A-Z]{12,}|\bwhsec_[A-Za-z0-9+/=]{16,}|\blin_(?:api|oauth)_[A-Za-z0-9]{20,}|\bATATT[A-Za-z0-9_=-]{20,}"
-    r"|\bnpm_[A-Za-z0-9]{30,}|\bpypi-[A-Za-z0-9_-]{30,}"
+    r"|\bnpm_[A-Za-z0-9]{30,}|\bpypi-[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9]{30,}"
 )
 
 

@@ -322,6 +322,27 @@ def export_snapshot(root, tree, dest):
         )
         if co.returncode:
             die(f"git checkout-index failed: {co.stderr.strip()}")
+    redact_snapshot(dest_resolved)
+
+
+def redact_snapshot(dest):
+    """Replace secret-shaped text in the snapshot's text files: a reviewer CLI reads them with its own tools and sends
+    what it reads to its provider, so a key hard-coded in a tracked file must not reach it either."""
+    for path in dest.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if path.stat().st_size > 2 * 1024 * 1024:
+                continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue  # binary
+        text = data.decode("utf-8", errors="surrogateescape")
+        clean = redact(text)
+        if clean != text:
+            path.write_bytes(clean.encode("utf-8", errors="surrogateescape"))
 
 
 def _words(text):
@@ -329,16 +350,30 @@ def _words(text):
 
 
 def same_finding(a, b):
-    """Two reviewers reporting one problem: the same file, lines close together, and claims that share most words."""
+    """Two reviewers reporting one problem: the same file, lines close together, and claims that share most words. Lines
+    within 3 need the claims alone to agree; lines within 10 (two reviewers anchoring on the same function) need the
+    claim and its evidence together to share the code they quote as well, which two different problems rarely do."""
     if a.get("file") != b.get("file"):
         return False
     try:
-        if abs(int(a.get("line") or 0) - int(b.get("line") or 0)) > 3:
-            return False
+        apart = abs(int(a.get("line") or 0) - int(b.get("line") or 0))
     except (TypeError, ValueError):
         return False
+    if apart > 10:
+        return False
     left, right = _words(a.get("claim")), _words(b.get("claim"))
-    return bool(left and right) and len(left & right) / len(left | right) >= 0.4
+    if apart <= 3 and left and right and len(left & right) / len(left | right) >= 0.4:
+        return True
+    left |= _words(a.get("evidence"))
+    right |= _words(b.get("evidence"))
+    code = {w for w in left & right if "_" in w or any(c.isdigit() for c in w)} | (_identifiers(a) & _identifiers(b))
+    return bool(left and right) and len(left & right) / len(left | right) >= 0.4 and bool(code)
+
+
+def _identifiers(finding):
+    """Names quoted as code in a finding (`order_id`, `lookup()`), which two reports of one problem share."""
+    text = f"{finding.get('claim', '')} {finding.get('evidence', '')}"
+    return {w.lower() for w in re.findall(r"`([A-Za-z_][\w.]*)\(?\)?`", text)}
 
 
 def store_review(root, reviewer, mode, tree, found, via, binary="", merge=False, usage=None):
@@ -561,9 +596,32 @@ def binary_note(path, root, reviewer=""):
         small = os.path.getsize(real) < 64 * 1024
     except OSError:
         return real, "it cannot be read"
-    if script and small and "node_modules" not in Path(real).parts:
+    if script and small and "node_modules" not in Path(real).parts and not in_install_root(real):
         return real, "it is a small script, not an installed program"
     return real, ""
+
+
+# Where package managers put the wrapper scripts they install: a small script there is how many real CLIs start.
+INSTALL_ROOTS = (
+    "/opt/homebrew/",
+    "/usr/local/Cellar/",
+    "/usr/local/lib/node_modules/",
+    "/home/linuxbrew/.linuxbrew/",
+    "/nix/store/",
+    "~/.volta/",
+    "~/.asdf/",
+    "~/.local/share/mise/",
+    "~/.local/pipx/",
+    "~/.local/share/pipx/",
+    "~/.pyenv/",
+    "~/.nvm/",
+    "~/.bun/",
+    "~/.npm-global/",
+)
+
+
+def in_install_root(real):
+    return any(real.startswith(os.path.realpath(os.path.expanduser(p.rstrip("/"))) + "/") for p in INSTALL_ROOTS)
 
 
 class ReviewFailed(Exception):
@@ -600,6 +658,18 @@ def review_spend(root):
     stored as two halves and counted once."""
     reviews = load(root, "findings.json", {"reviews": []}).get("reviews", [])
     return round(sum(float((r.get("usage") or {}).get("cost_usd") or 0) for r in reviews if not r.get("combined") or r.get("mode") == "review"), 4)
+
+
+def review_cost_each(root):
+    """What one CLI review of this flow has cost on average, from the reviews whose CLI reported a cost (0 when none
+    did, and then nothing is held back)."""
+    reviews = load(root, "findings.json", {"reviews": []}).get("reviews", [])
+    costs = [
+        float(r["usage"]["cost_usd"])
+        for r in reviews
+        if isinstance(r.get("usage"), dict) and r["usage"].get("cost_usd") and (not r.get("combined") or r.get("mode") == "review")
+    ]
+    return round(sum(costs) / len(costs), 4) if costs else 0
 
 
 def run_reviewer(root, brief, reviewer, mode, flavor, timeout, before, models):
@@ -661,6 +731,17 @@ def cmd_review(args):
             f"the CLI reviews of this flow have cost ${spent}, which reaches review_budget_usd (${budget}). Stop and ask "
             "the user whether to raise it, or hand in a subagent review with 'flow record-review'"
         )
+    if budget and len(reviewers) > 1:
+        # Reviewers run at once, so the budget is checked before, not between them: start only as many as the cost of
+        # earlier reviews says fit in what is left.
+        each = review_cost_each(root)
+        fit = max(1, int((budget - spent) // each)) if each else len(reviewers)
+        if fit < len(reviewers):
+            print(
+                f"review_budget_usd has ${round(budget - spent, 2)} left and a review here has cost about ${each}, so only "
+                f"{', '.join(reviewers[:fit])} run{'s' if fit == 1 else ''} now; left out: {', '.join(reviewers[fit:])}. Tell the user"
+            )
+            reviewers = reviewers[:fit]
     before = snapshot_tree(root)
     results, failed = {}, []
     # Each reviewer gets its own snapshot, prompt and review_id; they run at the same time, at most max_parallel.

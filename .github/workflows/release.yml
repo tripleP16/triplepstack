@@ -1,5 +1,5 @@
 # Runs when a version tag such as v0.3.0 is pushed. Reruns every check CI runs, then creates the GitHub release with the skill file, its CycloneDX
-# bill of materials, their checksums and a signed build provenance attestation for both.
+# bill of materials, their checksums and a signed build provenance attestation for all three.
 name: release
 on:
   push:
@@ -46,5 +46,6 @@ jobs:
           subject-path: |
             dist/triplepstack.skill
             dist/triplepstack.cdx.json
+            dist/SHA256SUMS
       - run: python tools/release.py notes > notes.md
       - run: gh release create "$TAG" dist/triplepstack.skill dist/triplepstack.cdx.json dist/SHA256SUMS --title "$TAG" --notes-file notes.md --verify-tag
