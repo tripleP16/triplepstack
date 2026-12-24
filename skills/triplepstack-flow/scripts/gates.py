@@ -2,11 +2,14 @@
 
 import math
 from collections import Counter
+import os
 import re
 import sys
+import tempfile
 
 from git_ops import (
     NOISE_FILE,
+    SECRET_FILE,
     SEVERITIES,
     TEST_FILE,
     TOOLS,
@@ -878,7 +881,10 @@ def round_close_state(root, tree, mode):
     if not matched or any(r.get("tree") == tree for r in matched) or len({r.get("tree") for r in matched}) < settings(root)["max_rounds"]:
         return ""
     last = matched[-1]["tree"]
-    fixed = [f for f in reviews.get("findings", []) if f.get("tree") == last and str(f.get("source", "")).startswith(f"{mode}:") and f.get("status") == "fixed"]
+    # A combined pass ('--mode both') files its findings once, as the review's: they belong to the audit half too.
+    combined = any(r.get("combined") for r in matched if r.get("tree") == last)
+    sources = ("review:", "audit:") if combined else (f"{mode}:",)
+    fixed = [f for f in reviews.get("findings", []) if f.get("tree") == last and str(f.get("source", "")).startswith(sources) and f.get("status") == "fixed"]
     if not fixed or not all(f.get("marked_tree") == tree for f in fixed):
         return ""
     return "blocker" if any(f.get("severity") == "blocker" for f in fixed) else "closed"
@@ -1002,6 +1008,15 @@ def gate_pr(root):
         for p in excused
         if bodies and not any(p in t for t in texts)
     ]
+    # Reasons that switch a gate off are quoted in the PR, so the reviewers see what was not proven and why.
+    flat = [" ".join(t.split()).lower() for t in texts]
+    for field, reason, what in (
+        ("migration_check_reason", brief.get("migration_check_reason"), "no migration run"),
+        ("performance.single_run_reason", (brief.get("performance") or {}).get("single_run_reason"), "a single benchmark run"),
+    ):
+        quoted = " ".join(str(reason or "").split()).lower()[:80]
+        if bodies and quoted and not any(quoted in t for t in flat):
+            problems.append(f"brief.json {field} accepts {what}, but no PR text gives that reason: quote it under Proof, for the reviewers")
     for body, text in zip(bodies, texts):
         prose = re.sub(r"```.*?```|<!--.*?-->|!\[[^\]]*\]\([^)]*\)", " ", text, flags=re.S)
         words, diagrams = len(prose.split()), len(re.findall(r"```mermaid", text))
@@ -1016,11 +1031,26 @@ def gate_pr(root):
     return problems
 
 
+def head_tree_without_secrets(root, head_tree):
+    """HEAD's tree with secret-named files (*.pem, *credentials*.json...) left out, as snapshot_tree leaves them out,
+    so a committed test certificate or fixture does not look like an uncommitted change forever."""
+    listed = git("ls-tree", "-r", "-z", "--name-only", "HEAD", cwd=root, check=False)
+    secrets = [p for p in listed.split("\0") if p and SECRET_FILE.search(p)]
+    if not secrets:
+        return head_tree
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        git("read-tree", "HEAD", cwd=root, env=env)
+        git("rm", "--cached", "-q", "--", *secrets, cwd=root, env=env)
+        return git("write-tree", cwd=root, env=env)
+
+
 def verify_gaps(root):
     """The PR is of a commit: 'flow verify' must have rerun every locked check on that commit, and passed, with
     nothing left uncommitted that the PR would not carry."""
     head = git("rev-parse", "--verify", "-q", "HEAD^{commit}", cwd=root, check=False)
     head_tree = git("rev-parse", "--verify", "-q", "HEAD^{tree}", cwd=root, check=False)
+    head_tree = head_tree_without_secrets(root, head_tree) if head_tree else head_tree
     runs = [r for r in load(root, "proof.json", []) if r.get("kind") == "verify" and r.get("verified_by") == "flow verify"]
     last = runs[-1] if runs else None
     if snapshot_tree(root) != head_tree:

@@ -557,7 +557,7 @@ class Proof(Base):
         import signal
         import time
 
-        manifest = self.r / ".flow/restore/manifest.json"
+        manifest = self.r / ".git/triplepstack/restore/manifest.json"
         # its own process group, so the kill also stops the 'sleep' it started; no pipes left open
         with subprocess.Popen(
             [sys.executable, FLOW, "repro", "--", "sh", "-c", "grep -q qty cart.py || sleep 30; python3 -m unittest tests/test_qty.py"],
@@ -571,6 +571,7 @@ class Proof(Base):
                     break
                 time.sleep(0.1)
             self.assertNotEqual((self.r / "cart.py").read_text(), fixed, "the fix is taken out while the repro runs")
+            self.assertFalse((self.r / ".flow/restore").exists(), "the journal is kept out of the working tree")
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
         self.flow("status")
@@ -1408,6 +1409,16 @@ class End(Review):
         self.change(2)
         self.no("pr", "code changed after the last review round")
 
+    def test_reasons_that_switch_a_gate_off_are_quoted_in_the_pr(self):
+        why = "the migration only adds a nullable column"
+        self.brief(stages=["implement", "proof", "review", "fix", "pr"], migration_check_reason=why)
+        self.change(1)
+        self.flow("review", "codex", env=self.fake("codex", ()))
+        (self.r / ".flow/pr.md").write_text("## What changed\nUpdated.\n")
+        self.no("pr", "migration_check_reason accepts no migration run, but no PR text gives that reason")
+        (self.r / ".flow/pr.md").write_text(f"## What changed\nUpdated.\n\n## Proof\nNo migration run: {why.capitalize()}.\n")
+        self.ok("pr")
+
     def test_last_audit_round_can_close(self):
         # Fixing what the last allowed audit found changes the code; that must not leave the PR blocked forever.
         self.brief()
@@ -1555,6 +1566,55 @@ class End(Review):
 class Hardening(Base):
     """Each test here is a way an agent could have passed a gate without doing the work."""
 
+    def test_words_after_the_locked_test_command_only_pick_tests(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import proofs
+
+        locked = "python3 -m unittest discover -s tests"
+        for ok in (
+            "",
+            " tests/test_cart.py",
+            " -k totals",
+            " -k 'qty and not slow'",
+            " -v -x",
+            " --testNamePattern=totals",
+            " a/b::test_c[1]",
+            " -p test_qty.py",
+        ):
+            self.assertTrue(proofs.runs_locked_test(locked + ok, locked), ok)
+        for bad in (
+            " -s /tmp/fake",  # a second start folder
+            " -p '*.txt'",  # another file pattern
+            " -p evil_plugin",  # pytest would load it as a plugin
+            " /tmp/fake_test.py",
+            " ../elsewhere/test_x.py",
+            " -c /tmp/evil.ini",
+            " -exec /tmp/x",
+            " -k",  # a selector with nothing to select
+            " -k -s",
+            " ; true",
+            " && echo ok",
+        ):
+            self.assertFalse(proofs.runs_locked_test(locked + bad, locked), bad)
+        self.assertFalse(proofs.runs_locked_test("go test ./... -exec /tmp/fake", "go test ./..."))
+        self.assertTrue(proofs.runs_locked_test("go test ./... -run TestCart", "go test ./..."))
+
+    def test_recorded_runs_drop_runner_hooks_and_temporary_path_folders(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import proofs
+
+        planted = {"PYTEST_ADDOPTS": "-p evil", "GOFLAGS": "-exec=/tmp/x", "GIT_CONFIG_KEY_0": "core.hooksPath", "DOTNET_STARTUP_HOOKS": "x.dll"}
+        fake_bin = Path(tempfile.gettempdir()) / "stand-in-bin"
+        saved = dict(os.environ)
+        try:
+            os.environ.update(planted, PATH=os.pathsep.join([str(fake_bin), "relative/bin", "/usr/bin", "/bin"]))
+            env = proofs.run_env()
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        self.assertFalse(set(planted) & set(env), "runner hooks are dropped")
+        self.assertEqual(env["PATH"].split(os.pathsep), ["/usr/bin", "/bin"], "temporary and relative folders are dropped")
+
     def start(self, *extra):
         r = self.flow("start", "--goal", "Totals use qty", "--kind", "feature", "--mode", "full", "--check", f"test={TEST_CMD}", *extra)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1690,6 +1750,19 @@ class Hardening(Base):
         (self.r / ".flow/proof.json").unlink()
         r = self.flow("check", "proof")
         self.assertIn("was deleted outside flow", r.stderr)
+
+    def test_a_committed_secret_named_fixture_is_not_an_uncommitted_change(self):
+        # Snapshots leave out *.pem and the like; HEAD's tree keeps them. A test certificate the project commits must not
+        # look like an uncommitted change forever.
+        (self.r / "tests/fixtures").mkdir(parents=True)
+        (self.r / "tests/fixtures/server.pem").write_text("-----BEGIN CERTIFICATE-----\nnot a real one\n-----END CERTIFICATE-----\n")
+        sh("git add -A && git commit -qm fixture", self.r)
+        self.start()
+        self.change()
+        sh("git add -A && git commit -qm change", self.r)
+        (self.r / ".flow/pr.md").write_text("## What changed\nTotals use qty.\n")
+        self.assertEqual(self.flow("verify").returncode, 0)
+        self.assertNotIn("not committed", self.flow("check", "pr").stdout)
 
     def test_verify_reruns_the_locked_checks_on_the_commit(self):
         self.start()

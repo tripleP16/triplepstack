@@ -9,12 +9,14 @@ flow-verify:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   variables:
-    TRIPLEPSTACK_REF: v0.3.0  # replace with the full commit SHA of the release you checked
+    TRIPLEPSTACK_REF: ""  # the full 40-character commit SHA of the release you checked; a tag or branch can move
   before_script:
     # The project's own setup goes here, for example: npm ci, pip install -r requirements.txt, go mod download.
+    - printf '%s' "$TRIPLEPSTACK_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "Set TRIPLEPSTACK_REF to the full commit SHA of the triplepstack release you checked, not a tag or branch." >&2; exit 1; }
     - git init -q /tmp/triplepstack
     - git -C /tmp/triplepstack fetch -q --depth 1 https://github.com/tripleP16/triplepstack "$TRIPLEPSTACK_REF"
     - git -C /tmp/triplepstack checkout -q FETCH_HEAD
+    - test "$(git -C /tmp/triplepstack rev-parse HEAD)" = "$TRIPLEPSTACK_REF"
   script:
     - python3 /tmp/triplepstack/skills/triplepstack-flow/scripts/flow.py verify --json flow-verify.json
   artifacts:

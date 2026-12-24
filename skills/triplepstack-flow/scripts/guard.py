@@ -61,7 +61,8 @@ WRITE_PROGRAMS = {"rm", "mv", "cp", "ln", "unlink", "truncate", "tee", "install"
 # Code that writes, removes or renames files, in the languages an agent reaches for in one-liners and heredocs.
 CODE_WRITES = re.compile(
     # any open() mode that writes, its letters in any order (w, wt, w+b, rb+, bw, a, x), and os.open with write flags
-    r"open\s*\([^)]*['\"][rbtU]*[wax+][rwaxbtU+]*['\"]|\bos\.open\s*\(|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"
+    # (the arguments may hold calls nested two deep: open(Path('.flow/proof.json'), 'w'), open(os.path.join(a, str(b)), 'w'))
+    r"open\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?['\"][rbtU]*[wax+][rwaxbtU+]*['\"]|\bos\.open\s*\(|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"
     r"|\b(?:subprocess\.\w+|os\.system|os\.popen|os\.exec\w*|execSync|spawnSync|spawn|exec)\s*\(\s*\[?\s*[fbr]?['\"]\s*"
     r"(?:rm|mv|cp|tee|truncate|dd|install|ln|sed|perl|rsync|touch)\b"
     r"|\.write_(?:text|bytes)\s*\(|\b(?:os\.)?(?:remove|unlink|replace|rename|truncate)\s*\("
@@ -69,7 +70,8 @@ CODE_WRITES = re.compile(
     r"|\b(?:writeFile|appendFile|unlink|rm|rename|copyFile|truncate)(?:Sync)?\s*\(|\bfs\.(?:promises\.)?\w*(?:write|unlink|rm|rename)"
     r"|File\.(?:write|delete|rename)|\bunlink\s*\(|>\s*['\"]?\S*(?:proof|findings|baseline)\.json"
 )
-SIGNING_KEY = re.compile(r"triplepstack/key\b")
+# The key path written out, or built from its parts: Path('.git', 'triplepstack', 'key'), ... / 'triplepstack' / 'key'.
+SIGNING_KEY = re.compile(r"triplepstack/key\b|['\"]triplepstack['\"]\s*[,/]\s*['\"]key['\"]")
 # Code that loads flow's own modules and then signs state or swaps one of flow's functions: the way to forge signed
 # state without touching the files directly. Both halves must be there, so ordinary scripts and the tests pass.
 FLOW_MODULES = re.compile(r"\bgit_ops\b|triplepstack-flow/scripts|\bfrom\s+(?:proofs|review|gates)\s+import\b|\bimport\s+(?:proofs|gates)\b")
@@ -416,8 +418,12 @@ def tokens_of(command):
         return None  # an unclosed quote: the shell would refuse it too, so judge the raw text
 
 
-def segments(tokens):
-    """Simple commands: tokens between separators, with redirections kept as ('>', target) pairs."""
+SUBSHELL_OPEN, SUBSHELL_CLOSE = ["("], [")"]  # markers segments(scopes=True) puts between commands
+
+
+def segments(tokens, scopes=False):
+    """Simple commands: tokens between separators, with redirections kept as ('>', target) pairs. With scopes, a
+    subshell's '(' and ')' come out as SUBSHELL_OPEN and SUBSHELL_CLOSE, so a 'cd' inside it can be undone after it."""
     current, out = [], []
     i = 0
     while i < len(tokens):
@@ -426,6 +432,8 @@ def segments(tokens):
             if current:
                 out.append(current)
             current = []
+            if scopes and tok in ("(", ")"):
+                out.append(SUBSHELL_OPEN if tok == "(" else SUBSHELL_CLOSE)
         elif re.fullmatch(r"\d*(?:>>?|>\||&>>?|<>)", tok) or tok in (">", ">>", ">|", "&>", "&>>"):
             target = tokens[i + 1] if i + 1 < len(tokens) else ""
             current.append((">", target))
@@ -961,7 +969,14 @@ def judge_shell(command, cwd="", depth=0):
         tokens = command.split()
     here, variables = cwd, {}
     fed, decoded, copies = [], False, {}  # files read by earlier commands, decoders seen, files copied in this command
-    for words in segments(tokens):
+    outer = []  # the folder before each subshell: a 'cd' inside '( ... )' does not move the commands after it
+    for words in segments(tokens, scopes=True):
+        if words is SUBSHELL_OPEN:
+            outer.append(here)
+            continue
+        if words is SUBSHELL_CLOSE:
+            here = outer.pop() if outer else here
+            continue
         words = [expand(w, variables) for w in words]
         for word in words:
             if isinstance(word, str) and re.fullmatch(r"[A-Za-z_]\w*=.*", word):
@@ -1098,10 +1113,12 @@ def judge_write(tool, inp, cwd):
         if guard_tamper(path, cwd, whole=tool == "apply_patch"):
             return TAMPER
     for path in paths:
-        norm = str(path).replace("\\", "/")
-        if re.search(r"(?:^|/)\.triplepstack/settings\.json$", norm):
+        # as written, with '.' and '..' folded, and with links resolved: '.triplepstack/./settings.json' or a link to it
+        raw = str(path).replace("\\", "/")
+        forms = {raw, posixpath.normpath(raw), _real(path, cwd)}
+        if any(re.search(r"(?:^|/)\.triplepstack/settings\.json$", form) for form in forms):
             return ("ask", "Editing the project's triplepstack settings can relax the gates. Confirm with the user first.")
-        if HOOK_CONFIG.search(norm):
+        if any(HOOK_CONFIG.search(form) for form in forms):
             return ("ask", "This file registers hooks, this guard among them. Confirm the change with the user first.")
     return None
 

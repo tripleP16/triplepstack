@@ -404,6 +404,35 @@ class RedTeam(unittest.TestCase):
             finally:
                 del os.environ["TRIPLEPSTACK_ALLOW_REMOTE"]
 
+    def test_round_five_bypasses(self):
+        """A cd inside a subshell, open() with nested calls, the key path built from its parts, and settings or hook
+        files named with './' in the path."""
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            Path(d, ".flow").mkdir()
+
+            def judged(tool, inp):
+                found = guard.evaluate({"tool_name": tool, "tool_input": inp, "cwd": d})
+                return found[0] if found else "allow"
+
+            for command in (
+                "(cd /tmp) && rm .flow/proof.json",
+                "(cd / && true) ; echo [] > .flow/proof.json",
+                "python3 -c \"from pathlib import Path; open(Path('.flow/proof.json'), 'w').write('[]')\"",
+                "python3 -c \"import os; open(os.path.join('.flow', str('proof.json')), 'w').write('[]')\"",
+                "python3 -c \"from pathlib import Path; print(Path('.git', 'triplepstack', 'key').read_bytes())\"",
+                "python3 -c \"from pathlib import Path; print((Path('.git') / 'triplepstack' / 'key').read_bytes())\"",
+            ):
+                with self.subTest(command=command):
+                    self.assertEqual(judged("Bash", {"command": command}), "deny")
+            for path in (".triplepstack/./settings.json", ".claude/./settings.local.json", ".codex/sub/../hooks.json"):
+                with self.subTest(path=path):
+                    self.assertEqual(judged("Write", {"file_path": path}), "ask")
+            # A subshell that moves somewhere else still sees its own folder inside, and normal commands still pass.
+            self.assertEqual(judged("Bash", {"command": "(cd .flow && rm proof.json)"}), "deny")
+            self.assertEqual(judged("Bash", {"command": "(cd /tmp && ls) && git status"}), "allow")
+            self.assertEqual(judged("Bash", {"command": "python3 -c \"print(open(str('notes.txt')).read())\""}), "allow")
+
     def test_codex_and_antigravity_payloads(self):
         """Codex sends the shell command as a list and edits through apply_patch; Antigravity names its tools differently."""
         for want, tool, tool_input in (
