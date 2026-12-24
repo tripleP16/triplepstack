@@ -47,7 +47,9 @@ from tickets import names_ticket, ticket_gaps
 
 SKIP_MARK = re.compile(
     r"\b(?:it|test|describe|suite|context)\.(?:skip|only|todo|fixme)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\("
-    r"|@(?:pytest\.mark\.(?:skip|xfail)|unittest\.skip|Disabled|Ignore)\b|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|\bskip:\s*true\b"
+    r"|@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure)|Disabled|Ignore)\b"
+    r"|\bpytest\.(?:skip|xfail|importorskip)\s*\(|\.skipTest\s*\(|\bSkipTest\b|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|\bskip:\s*true\b"
+    r"|\b(?:Assume|assumeTrue|assumeFalse)\s*\(|\bmarkTestSkipped\s*\(|\bXCTSkip\b"
 )
 DUMMY_ASSERT = re.compile(
     r"\bassert\s+(?:True|1\s*==\s*1|0\s*==\s*0)\s*(?:#.*)?$|\bassertTrue\s*\(\s*True\s*\)|\bassertIsNotNone\s*\(\s*True\s*\)"
@@ -202,6 +204,25 @@ MEDIA_MAGIC = {
 }
 
 
+def _tail_has(path, marker, size=1024):
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(max(0, path.stat().st_size - size))
+            return marker in handle.read()
+    except OSError:
+        return False
+
+
+def _zip_complete(path):
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return bool(archive.namelist())
+    except (OSError, zipfile.BadZipFile, ValueError):
+        return False
+
+
 def real_media(path):
     """Whether a cited screenshot, recording or trace has the bytes its kind starts with: an empty or renamed text file
     shows nothing."""
@@ -213,8 +234,16 @@ def real_media(path):
     suffix = path.suffix.lower()
     if len(head) < 4:
         return False
+    if suffix == ".png":
+        # the full signature, then an IHDR chunk with a width and height above zero
+        return head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR" and len(head) >= 24 and head[16:20] != b"\0" * 4 and head[20:24] != b"\0" * 4
+    if suffix in (".zip", ".trace"):
+        # a whole archive ends with its central directory record: a cut or forged header has none
+        return head.startswith(b"PK\x03\x04") and _zip_complete(path)
+    if suffix == ".pdf":
+        return head.startswith(b"%PDF-") and _tail_has(path, b"%%EOF")
     if suffix in MEDIA_MAGIC:
-        return head.startswith(MEDIA_MAGIC[suffix])
+        return head.startswith(MEDIA_MAGIC[suffix]) and path.stat().st_size >= 64
     if suffix in (".mp4", ".mov", ".avif"):
         return head[4:8] == b"ftyp"
     if suffix == ".webp":
@@ -510,8 +539,9 @@ def _early_return(path, new_text, added_numbers):
     for number in sorted(added_numbers):
         if number < 2 or number > len(rows):
             continue
-        # any return: 'return', 'return True', 'return ""', 'return 2;', with or without a comment after it
-        if not re.match(r"\s*return\b", rows[number - 1]):
+        # any return: 'return', 'return True', 'return ""', 'return 2;', with or without a comment after it, and one
+        # behind an always-true condition on the same line: 'if (true) return;'
+        if not re.match(r"\s*(?:if\s*\(\s*(?:true|1|!0|!false)\s*\)\s*\{?\s*)?return\b", rows[number - 1]):
             continue
         # walk up to the test's first line: a return with no assertion before it stops the test before it checks
         start = next((i for i in range(number - 2, -1, -1) if TEST_DEF.search(rows[i]) or re.search(r"\b(?:it|test)\s*\(.*=>\s*\{\s*$", rows[i])), None)
@@ -604,6 +634,16 @@ def _constant(node):
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
         fixed, value = _constant(node.operand)
         return (True, not value) if fixed else (False, None)
+    if isinstance(node, ast.BoolOp):
+        # 'x or True' is always true and 'x and False' always false, whatever x is
+        known = [_constant(v) for v in node.values]
+        if isinstance(node.op, ast.Or) and any(fixed and value for fixed, value in known):
+            return True, True
+        if isinstance(node.op, ast.And) and any(fixed and not value for fixed, value in known):
+            return True, False
+        if all(fixed for fixed, _ in known):
+            values = [value for _, value in known]
+            return True, (any(values) if isinstance(node.op, ast.Or) else all(values))
     if isinstance(node, ast.Compare) and len(node.ops) == 1:
         op = type(node.ops[0])
         if ast.dump(node.left) == ast.dump(node.comparators[0]) and op in (ast.Eq, ast.Is, ast.LtE, ast.GtE):
@@ -1179,6 +1219,14 @@ def gate_pr(root):
     brief, cfg = load(root, "brief.json"), settings(root)
     stages = chosen_stages(brief)
     problems = baseline_gaps(root, brief) + (gate_audit(root) if "audit" in stages else gate_done(root, brief))
+    # A flow that chose refine or plan cannot skip them on the way to the PR: their checklist, threats and approved
+    # tasks are what later gates hold the work to.
+    early = gate_refine(root) if "refine" in stages else []
+    if "plan" in stages:
+        early = gate_plan(root) if (root / ".flow/plan.json").is_file() else [*early, "plan has no tasks: write .flow/plan.json"]
+    problems += [p for p in early if p not in problems]
+    if ("refine" in stages or "plan" in stages) and not load_kept_baseline(root).get("plan_lock"):
+        problems.append("the agreed scope was never locked: run 'flow check refine' and 'flow check plan' until READY, with the user's yes, before the PR")
     problems += ticket_gaps(root, brief)
     for item in load(root, "findings.json", {"findings": []}).get("findings", []):
         # Review threads and failing checks pulled from the open PR by 'flow pr-feedback' block the next push too.

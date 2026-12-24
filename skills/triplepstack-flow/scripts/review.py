@@ -657,7 +657,29 @@ def endpoint_note(root, reviewer):
         usual = os.path.realpath(os.path.expanduser(CONFIG_HOMES.get(name, "")))
         if name in CONFIG_HOMES and real != usual:
             return f"{name} points the CLI at a settings folder other than its usual {CONFIG_HOMES[name]} ({value.strip()[:60]})"
+    # The CLIs read their user settings (base URL, key helper) from under HOME or XDG_CONFIG_HOME: one moved into a
+    # temporary folder or the project, or a HOME that is not this account's, hands them settings an agent wrote.
+    env = reviewer_env(reviewer)
+    for name in ("HOME", "XDG_CONFIG_HOME"):
+        value = env.get(name) or ""
+        real = os.path.realpath(os.path.expanduser(value)) if value else ""
+        if real and any(real == p.rstrip("/") or real.startswith(p.rstrip("/") + "/") for p in places):
+            return f"{name} points at a temporary folder or the project ({value.strip()[:60]}), so the CLI reads settings from there"
+    account = account_home()
+    home = os.path.realpath(env["HOME"]) if env.get("HOME") else ""
+    if account and home and home != account:
+        return f"HOME is {env['HOME'][:60]}, not this account's home folder, so the CLI reads its settings from there"
     return ""
+
+
+def account_home():
+    """This account's home folder as the system records it, whatever HOME says ('' where there is no such record)."""
+    try:
+        import pwd
+
+        return os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, AttributeError, OSError):
+        return ""
 
 
 # Where package managers put the wrapper scripts they install: a small script there is how many real CLIs start.

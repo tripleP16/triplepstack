@@ -286,7 +286,7 @@ def audit_cites_an_old_image(box):
     """A done_when result 'proven' by a screenshot that was already on main before the change."""
     sh("git checkout -q main", box.r)
     (box.r / "docs").mkdir()
-    (box.r / "docs/screenshot.png").write_bytes(b"\x89PNG old screenshot")
+    (box.r / "docs/screenshot.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0old screenshot")
     sh("git add -A && git commit -qm docs && git checkout -q work && git merge -q main", box.r)
     box.start("--stages", "proof,audit,pr")
     box.honest()

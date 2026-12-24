@@ -19,7 +19,7 @@ Unit tests with fake CLI stubs verify that `flow.py` works. They do **not** prov
    python3 evals/run_eval.py --activation-eval --model sonnet --trials 3 --out results-activation.json
    ```
    Two options make it harder:
-   - `--cases heldout` or `--cases heldout2` uses prompts written as a user would type them, without the descriptions' wording. `triggers-heldout.json` has 18 prompts. It fed one description change, so it is now a development set. `triggers-heldout-2.json` has 20 newer prompts that were never used to tune anything.
+   - `--cases heldout` or `--cases heldout2` uses prompts written as a user would type them, without the descriptions' wording. `triggers-heldout.json` has 18 prompts. It fed one description change, so it is now a development set. `triggers-heldout-2.json` has 31 newer prompts, at least six for each skill, that were never used to tune anything. A run fails below `--min-accuracy`, above `--max-false-positive-rate`, or with more unreadable answers than `--max-parse-errors` (0 by default); the report also gives pass@k and pass^k over the trials, and counts no-skill, distractor and unreadable answers apart.
    - `--tools full` shows the normal coding tools (`Read`, `Grep`, `Glob`, `Bash`, `Edit`, `Write`) next to `Skill` and allows only the read-only ones. Each run is capped at 6 turns, so the model can choose to start working instead of loading a skill.
    ```sh
    python3 evals/run_eval.py --activation-eval --cases heldout2 --tools full --trials 3 --model sonnet --out results-activation-heldout2.json

@@ -31,6 +31,11 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - A reviewer's base URL counts as this machine in every spelling (`*.localhost`, `user@127.0.0.1`, `[::ffff:127.0.0.1]`, `2130706433`, `0.0.0.0`, link-local), under any `*_URL`, `*_HOST` or `*_BASE` name (`OPENAI_API_BASE`, `ANTHROPIC_API_URL`), and a `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GEMINI_CLI_HOME` other than the CLI's usual folder is named as a possible stand-in.
 - `flow check pr` tells the user when the branch commits files named like secrets (`*.pem`, `.env`, `*credentials*.json`), which reviews and `flow verify` leave out.
 - The release workflow runs its tests and the npm-installed plugin validation in a job with read-only rights; the job that signs the attestation and creates the release installs nothing, rebuilds the package from the tag and checks it matches the tested build. The release job also runs `ruff format --check`.
+- A check command must say what it runs: a command substitution (`$(...)`, backticks), a variable as the program (`X=echo && $X ...`), a runner hook set in the command (`PYTEST_ADDOPTS=...`, `NODE_OPTIONS=...`) or a `PATH`-like variable pointed outside the project (`export PATH=/tmp/fake:$PATH`, `PYTHONPATH=../x`) is refused. `builtin`, `setsid`, `uvx` and `pipx run` are read through like the other wrappers, and the values of `VAR=value` words are checked as paths.
+- A flow that chose refine or plan cannot reach a READY PR gate without them: `flow check pr` runs both gates and asks for the scope the user approved. Worktree merges take a task's files only from that approved copy; `--allow-outside` now works with `--branch` too.
+- `flow verify --settings-from` inside a flow no longer adds its pass to the signed proof: it ran another commit's checks, not the ones locked at flow start.
+- The guard reads scripts run by their full path (`/tmp/forge.py`), code handed to `timeit --setup=`/`-s...` and `pdb -c`, what `python3 -m code` reads, and `ruby -i` edits; strips `ionice`, `gtimeout`, `xvfb-run`, `setsid`, `chronic`, `mise exec`, `asdf exec`, `pipx run` and `pnpm`/`yarn dlx`; follows `${F:0}`-style modifiers, `printf -v`, `read <<<` and arrays; reads `git --config-env <pair>` and asks before `git --exec-path`; and finds the CLI in `flow review --mode audit codex`. A test keeps the guard's wrapper, runner and module tables in step with the proof checks'.
+- A reviewer run whose `HOME` or `XDG_CONFIG_HOME` points at a temporary folder or the project, or whose `HOME` is not the account's own, is reported as a possible stand-in, like a redirected base URL.
 
 ### Fixed
 
@@ -39,7 +44,7 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - A security check runs one scanner for the code and one for the dependencies when both are there (`semgrep ... && osv-scanner ...`), so a SAST config no longer hides a lockfile's audit.
 - `flow pr-feedback` reads every page of a pull request's review threads and GitLab discussions, and each thread's replies, not only its first comment.
 - Claude reviews get `--max-budget-usd` with their share of what is left of `review_budget_usd`, so one call cannot run past it; a CLI that reports no cost is named, since the budget cannot count it.
-- `flow install-hooks --scope project` names a guard inside the project from the project's top (`$CLAUDE_PROJECT_DIR/...` for Claude Code), so the hook files can be shared; a wrong path blocks tool calls instead of letting them through.
+- `flow install-hooks --scope project` names a guard inside the project from `$CLAUDE_PROJECT_DIR` for Claude Code, so its hook entry holds no path of this machine. Codex and Antigravity hooks keep the guard's full path, since those tools promise no start folder and a missing script can let tool calls through.
 - `tools/release.py new` moves the compare links at the bottom of the changelog to the new version.
 
 - Weakened-test checks catch a swallowed failure written over two lines (`except Exception:` then `pass`, `return` or `_ = ...`; an empty `catch` block or one that only voids the error), any `return` in a test's own body before its first check, and `assertEqual(total([]), total([]))`.
@@ -61,6 +66,11 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - The flow skill routes review comments and failing CI on an open PR (`flow pr-feedback`), and stage 8 says to save screenshots and recordings under `.flow/`, which git ignores, instead of "in the project". Stage 6 names the combined pass's prompt file and how to record it; `flow run --kind` lists `migration`; greenfield and migration list `az` as optional.
 - The README says how to download a release, check its checksums and attestation, and install it. The 0.3.0 notes no longer list the benchmark suites that were removed before it shipped.
 - `--live-review` can smoke-test `agy` as well as `claude` and `codex`. README and CHANGELOG drift fixed (the `azure` tracker, the subagents' tools, the explorer's model).
+- Skipped tests are caught in more spellings: `@pytest.mark.skipif`, `@unittest.skipIf`/`skipUnless`/`expectedFailure`, `pytest.skip()`/`xfail()`/`importorskip()`, `self.skipTest()`, `raise SkipTest`, JUnit `Assume`, PHPUnit `markTestSkipped` and `XCTSkip`. An assertion made always true with `or True` (or always false with `and False`) counts as one that cannot fail, and `if (true) return;` on one line counts as an early return.
+- A cited screenshot or archive must be whole: a PNG needs its full signature and a header with a size, a ZIP or Playwright trace must open as an archive, and a PDF must end with `%%EOF`.
+- Routing and activation evals fail when they break a limit: `--min-accuracy`, `--max-false-positive-rate` and `--max-parse-errors` (0 by default); the live-eval workflow passes 0.85 and 0.2 unless told otherwise. Reports add pass@k and pass^k over the trials, and count no-skill, distractor and unreadable answers apart.
+- The second held-out set has at least six prompts for each skill, plus cross-skill boundary cases (31 in all). The first set's note says it became a development set. `release.py check` checks the routing-case counts the READMEs give, and the eval tests check the gate-attack counts.
+- `detect_commands` finds a Swift package (`swift test`, `swift build`, and `swiftlint` when configured). The migration skill's test-file pattern matches flow's (`tests.py`, any case), with a test that keeps them in step.
 
 ## [0.3.0] - 2026-12-23
 

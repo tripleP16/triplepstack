@@ -275,6 +275,8 @@ WRAPPERS = {
     "stdbuf": ({"-i", "-o", "-e", "--input", "--output", "--error"}, 0),
     "ionice": ({"-c", "-n", "-p", "--class", "--classdata"}, 0),
     "command": (set(), 0),
+    "builtin": (set(), 0),
+    "setsid": (set(), 0),
     "exec": ({"-a"}, 0),
     "xvfb-run": ({"-n", "--server-num", "-s", "--server-args", "-f", "--auth-file", "-e", "--error-file", "-p"}, 0),
     "caffeinate": ({"-t", "-w"}, 0),
@@ -296,6 +298,8 @@ RUNNERS = {
     "asdf": {"exec"},
     "npx": {""},
     "bunx": {""},
+    "uvx": {""},
+    "pipx": {"run"},
 }
 RUNNER_VALUES = {"--with", "--python", "-p", "--package", "--group", "--extra", "--env-file", "--directory", "--project", "-C", "--dir", "--filter"}
 RUNNER_MODULES = {"timeit", "cProfile", "profile", "trace", "pdb", "runpy", "code"}
@@ -398,6 +402,57 @@ def command_steps(command):
 # Steps that only set up the shell for the next one, and filters that pass a check's output on unchanged.
 SETUP_STEPS = {"cd", "pushd", "popd", "export", "set", "source", ".", "ulimit", "umask", "unset"}
 PASS_THROUGH = {"tee", "cat", "tail", "head"}
+
+
+SUBSTITUTION = re.compile(r"\$\(|`|<\(|>\(")
+# Variables that choose which program or module runs: set in the command itself, they can swap the runner.
+PATH_VARS = re.compile(r"^(?:PATH|PYTHONPATH|PYTHONHOME|NODE_PATH|RUBYLIB|PERL5LIB|GEM_PATH|GEM_HOME|LD_LIBRARY_PATH|DYLD_LIBRARY_PATH|CLASSPATH)$")
+
+
+def foreign_path(root, part):
+    """Whether one entry of a PATH-like value points away from the project and the installed programs: a temporary or
+    outside folder ('/tmp/fake', '../x', '~/.cache/x'). '$PATH', 'src' and '/usr/local/bin' are fine."""
+    if not part or re.fullmatch(r"\$\{?\w+\}?", part):
+        return False
+    home = os.path.realpath(str(root))
+    real = os.path.realpath(os.path.expanduser(part) if part.startswith(("/", "~")) else os.path.join(home, part))
+    if real == home or real.startswith(home + os.sep):
+        return False
+    return not any(real.startswith(os.path.realpath(os.path.expanduser(p.rstrip("/"))) + os.sep) for p in PROGRAM_ROOTS) or any(
+        real == t or real.startswith(t + os.sep)
+        for t in {os.path.realpath(p) for p in (tempfile.gettempdir(), "/tmp", "/var/tmp")}  # noqa: S108
+    )
+
+
+def env_problem(command, root="."):
+    """Why a command's own setup can swap what runs, or '': a command substitution ($(...) or backticks), a variable as
+    the program ('X=echo && $X ...'), a variable that injects code (PYTEST_ADDOPTS, NODE_OPTIONS), or a PATH-like one
+    pointed at a temporary or outside folder ('export PATH=/tmp/fake:$PATH', 'PYTHONPATH=../x'), set by an export or
+    in front of a step. 'PYTHONPATH=src pytest' is fine."""
+    if SUBSTITUTION.search(re.sub(r"'[^']*'", "''", str(command or ""))):
+        return "it runs a command substitution ($(...) or backticks), so what runs cannot be read from the command"
+    for step in command_steps(command):
+        for stage in step:
+            words = command_tokens(stage)
+            assigned = []
+            if words and words[0] in ("export", "declare", "typeset", "readonly", "local", "set"):
+                assigned = [w for w in words[1:] if "=" in w and not w.startswith("-")]
+            else:
+                for word in words:
+                    if not re.fullmatch(r"[A-Za-z_]\w*=.*", word):
+                        break
+                    assigned.append(word)
+            for pair in assigned:
+                name, value = pair.split("=", 1)
+                if PATH_VARS.match(name):
+                    if any(foreign_path(root, part) for part in value.split(os.pathsep)):
+                        return f"it sets {name} to a folder outside the project, which can swap the program that runs"
+                elif name in INJECTING_ENV or name.startswith(INJECTING_PREFIXES):
+                    return f"it sets {name}, which can inject code into the run"
+            program = strip_wrappers(words)
+            if program and "$" in program[0]:
+                return f"it runs a program named by a variable ('{program[0]}'), so what runs cannot be read from the command"
+    return ""
 
 
 def chain_problem(command):
@@ -773,6 +828,12 @@ def detect_commands(root):
         found.setdefault("test", f"cargo test{every}")
         found.setdefault("lint", f"cargo clippy{every} -- -D warnings")
         found.setdefault("build", f"cargo build{every}")
+    if (root / "Package.swift").is_file():
+        # a Swift package; an Xcode-only app has no command line that is the same on every machine, so it is asked for
+        found.setdefault("test", "swift test")
+        found.setdefault("build", "swift build")
+        if (root / ".swiftlint.yml").is_file():
+            found.setdefault("lint", "swiftlint lint --strict")
     pubspec = (root / "pubspec.yaml").read_text(encoding="utf-8", errors="ignore") if (root / "pubspec.yaml").is_file() else ""
     if pubspec:
         flutter = re.search(r"^\s*flutter:\s*$", pubspec, re.M) or "sdk: flutter" in pubspec
@@ -906,8 +967,16 @@ def outside_project(root, command):
     tokens = command_tokens(command)
     # the program each step runs, once wrappers are stripped ('timeout 300 /usr/bin/python3 x.py' runs python3)
     programs = {words[0] for step in command_steps(command) for stage in step for words in [strip_wrappers(command_tokens(stage))] if words}
+    # each word a path can hide in: an option's value (--config=/tmp/x), and each part of a variable's value
+    # (CONFIG=/tmp/x, LIB=a:/tmp/b), judged like any other argument
+    pieces = []
     for index, token in enumerate(tokens):
-        word = token.partition("=")[2] if token.startswith("-") and "=" in token else token
+        if re.fullmatch(r"[A-Za-z_]\w*=.*", token):
+            parts = token.split("=", 1)[1].split(os.pathsep)
+            pieces += [(index, token, p.partition("=")[2] if p.startswith("-") and "=" in p else p) for p in parts if p]
+        else:
+            pieces.append((index, token, token.partition("=")[2] if token.startswith("-") and "=" in token else token))
+    for index, token, word in pieces:
         absolute = word.startswith(("/", "~")) or bool(re.match(r"[A-Za-z]:[\\/]", word))
         script = bool(re.search(r"\.(?:py|js|mjs|cjs|ts|sh|rb|pl|php)$", word))
         if not word or "://" in word or not (absolute or script or "/" in word or word.startswith(".")):
@@ -1006,6 +1075,9 @@ def command_problem(root, kind, command):
         return f"the {kind} command '{command}' does nothing. Name the real command this project runs"
     if inline_program(command):
         return f"the {kind} command '{command}' is a program written inline, not a tool the project keeps. Name the command that runs the project's own check"
+    swapped = env_problem(command, root)
+    if swapped:
+        return f"the {kind} command '{command}' cannot check anything: {swapped}. Name the command that runs the project's own check"
     outside = outside_project(root, command)
     if outside:
         return (
@@ -1722,7 +1794,9 @@ def cmd_verify(args):
         finally:
             if args.clean_copy:
                 subprocess.run(["git", "worktree", "remove", "--force", str(where)], cwd=root, capture_output=True)
-    if (root / ".flow/brief.json").is_file() and signing_on(root) and not args.kind:
+    if trusted and (root / ".flow/brief.json").is_file():
+        print("not kept in the flow's proof: --settings-from ran another commit's checks, not the ones locked at flow start")
+    elif (root / ".flow/brief.json").is_file() and signing_on(root) and not args.kind:
         # Inside a flow, the result is kept (signed) so 'flow check pr' can ask for a pass on the commit it judges.
         _record(
             root,

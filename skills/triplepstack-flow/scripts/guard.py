@@ -58,7 +58,12 @@ SHELL_TOOLS = {"Bash", "run_command", "shell", "exec_command", "local_shell", "u
 CODE_TOOLS = {"run_workflow"}  # tools that run code the agent wrote, not a shell command
 INTERPRETERS = re.compile(r"^(?:python(?:\d(?:\.\d+)?)?|pypy\d?|node|nodejs|deno|bun|ruby|perl|php|osascript)$")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
-WRAPPERS = {"env", "command", "builtin", "exec", "nice", "nohup", "sudo", "doas", "time", "timeout", "xargs", "stdbuf", "caffeinate"}
+# Programs that run the command after them. proofs.py keeps a table of the same programs; tests/test_guard_redteam.py
+# checks the two agree.
+WRAPPERS = {
+    "env", "command", "builtin", "exec", "nice", "nohup", "sudo", "doas", "time", "timeout", "gtimeout", "xargs", "stdbuf",
+    "caffeinate", "ionice", "xvfb-run", "setsid", "chronic",
+}  # fmt: skip
 KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case", "esac", "!", "{", "}", "function"}
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", ";;", "(", ")", "\n"}
 WRITE_PROGRAMS = {"rm", "mv", "cp", "ln", "unlink", "truncate", "tee", "install", "sponge", "rsync", "touch", "chmod", "shred", "patch"}
@@ -173,9 +178,12 @@ RUNNERS = {
     "mamba": {"run"},
     "micromamba": {"run"},
     "bundle": {"exec"},
-    "pnpm": {"exec"},
-    "yarn": {"exec"},
+    "pnpm": {"exec", "dlx"},
+    "yarn": {"exec", "dlx"},
     "direnv": {"exec"},
+    "mise": {"exec", "x"},
+    "asdf": {"exec"},
+    "pipx": {"run"},
     "uvx": None,
     "npx": None,
     "bunx": None,
@@ -510,11 +518,22 @@ def strip_prefix(words):
                     except ValueError:
                         words[:0] = text.split()
                     continue
-                if flag in ("-u", "-g", "-n", "-s", "-k", "-C", "-I", "-P", "-n1") and words and name in ("sudo", "doas", "timeout", "xargs", "nice"):
+                if (
+                    (
+                        flag in ("-u", "-g", "-n", "-s", "-k", "-C", "-I", "-P", "-n1")
+                        and words
+                        and name in ("sudo", "doas", "timeout", "gtimeout", "xargs", "nice")
+                    )
+                    or flag in ("-c", "-n", "-p", "-s", "-f", "-e", "-w")
+                    and words
+                    and name in ("ionice", "xvfb-run")
+                ):
                     words.pop(0)
             continue
         if name in RUNNERS and (RUNNERS[name] is None or words[1:2] and words[1] in RUNNERS[name]):
             del words[: 1 if RUNNERS[name] is None else 2]
+            if name == "mise" and "--" in words:
+                del words[: words.index("--") + 1]  # mise exec python@3 node@20 -- <command>
             while words and words[0].startswith("-"):
                 flag = words.pop(0)
                 if flag in RUNNER_VALUE_OPTS and words:
@@ -542,6 +561,7 @@ RUNNER_MODULES = {
     "trace": {"-f", "--file", "-C", "--coverdir", "--ignore-module", "--ignore-dir"},
     "pdb": {"-c", "--command"},
     "timeit": {"-n", "--number", "-r", "--repeat", "-s", "--setup", "-u", "--unit"},
+    "code": set(),  # an interactive console: it runs what it reads on stdin
 }
 
 
@@ -591,9 +611,15 @@ def interpreter_parts(prog, args):
                     while j < len(rest_args):
                         a = rest_args[j]
                         if a in takes:
-                            if module == "timeit" and a in ("-s", "--setup") and j + 1 < len(rest_args):
+                            # timeit's setup and pdb's commands ('!import os; ...') are code run before the script
+                            if (module, a) in (("timeit", "-s"), ("timeit", "--setup"), ("pdb", "-c"), ("pdb", "--command")) and j + 1 < len(rest_args):
                                 codes.append(rest_args[j + 1])
                             j += 2
+                            continue
+                        attached = re.match(r"^(?:--setup=|--command=|-s(?=.)|-c(?=.))(.*)$", a, re.S)
+                        if attached and module in ("timeit", "pdb"):
+                            codes.append(attached.group(1))
+                            j += 1
                             continue
                         if a.startswith("-"):
                             j += 1
@@ -844,7 +870,15 @@ def unlisted_reviewer(words, here):
     prog, args = (words[0].rsplit("/", 1)[-1], words[1:]) if words else ("", [])
     if not INTERPRETERS.match(prog) or posixpath.basename(interpreter_parts(prog, args)[2]) != "flow.py":
         return ""
-    rest = [a for a in args if not a.startswith("-")]
+    # the words that are not options or an option's value: 'review --mode audit codex' names codex, not audit
+    rest, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg.startswith("-"):
+            skip = arg in ("--mode", "--flavor", "--timeout", "--base", "--file", "--reviewer")
+        else:
+            rest.append(arg)
     at = rest.index("review") if "review" in rest else -1
     target = rest[at + 1] if at >= 0 and at + 1 < len(rest) else ""
     if target not in REVIEW_CLIS + ("all",):
@@ -909,7 +943,7 @@ def state_write(words, cwd):
     awk_inplace = prog in AWKS and any(
         a in ("-iinplace", "--include=inplace") or (a in ("-i", "--include") and args[n + 1 : n + 2] == ["inplace"]) for n, a in enumerate(args)
     )
-    if awk_inplace or prog in WRITE_PROGRAMS or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
+    if awk_inplace or prog in WRITE_PROGRAMS or (prog in ("sed", "perl", "ruby") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
         named = [a for a in args if not a.startswith("-")]
         if any(protected_state(a, cwd) for a in named):
             return True
@@ -996,6 +1030,8 @@ def git_config_pairs(args):
             setting, n = arg[2:], n + 1
         elif arg.startswith("--config-env="):
             setting, n = arg.partition("=")[2], n + 1
+        elif arg == "--config-env" and n + 1 < len(args):
+            setting, n = args[n + 1], n + 2
         else:
             n += 2 if arg in GIT_VALUE_OPTS else 1
             continue
@@ -1045,7 +1081,7 @@ def instruction_copy(prog, args):
     if prog in ("cp", "mv", "install", "ln"):
         target, _ = copy_target(prog, args)
         return bool(target and INSTRUCTION_FILES.search(target.replace("\\", "/")))
-    if prog == "tee" or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
+    if prog == "tee" or (prog in ("sed", "perl", "ruby") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
         return any(INSTRUCTION_FILES.search(a.replace("\\", "/")) for a in args if not a.startswith("-"))
     if prog == "dd":
         return any(a.startswith("of=") and INSTRUCTION_FILES.search(a[3:].replace("\\", "/")) for a in args)
@@ -1067,9 +1103,12 @@ def patch_touches_state(path, cwd):
 
 
 def expand(word, variables):
-    """$NAME and ${NAME} replaced by values assigned earlier in the same command."""
+    """$NAME and ${NAME} replaced by values assigned earlier in the same command. ${NAME:0}, ${NAME%x}, ${NAME#x},
+    ${NAME/a/b}, ${NAME^^} and ${NAME[0]} are taken as the whole value: what they cut away cannot make a path safe, and
+    judging the whole value keeps '${A:0}${B:0}' as the joined path it spells."""
     if isinstance(word, tuple):
         return (word[0], expand(word[1], variables))
+    word = re.sub(r"\$\{([A-Za-z_]\w*)[:%#/^,@\[][^}]*\}", lambda m: variables.get(m.group(1), m.group(0)), word)
     return re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: variables.get(m.group(1), m.group(0)), word)
 
 
@@ -1293,6 +1332,12 @@ def judge_shell(command, cwd="", depth=0):
             return ("deny", "Blocked an unparsable command that seems to write flow-owned state.")
         tokens = command.split()
     here, variables = cwd, {}
+    # arrays ('A=(.flow/proof.json)'): every element is judged where the array is used, so it stands for its first word
+    arrays = {}
+    for name, items in re.findall(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=\(([^)]*)\)", command):
+        words_in = items.split()
+        arrays[name] = next((w.strip("\"'") for w in words_in if ".flow" in w or "triplepstack" in w), words_in[0].strip("\"'") if words_in else "")
+    variables.update(arrays)
     fed, decoded, copies = [], False, {}  # files read by earlier commands, decoders seen, files copied in this command
     outer = []  # the folder before each subshell: a 'cd' inside '( ... )' does not move the commands after it
     pushed = []  # folders pushd left, for popd
@@ -1317,7 +1362,7 @@ def judge_shell(command, cwd="", depth=0):
         for word in words:
             if isinstance(word, str) and re.fullmatch(r"[A-Za-z_]\w*=.*", word):
                 name, _, value = word.partition("=")
-                variables[name] = value
+                variables[name] = arrays.get(name, value) if value in ("", "(") else value  # 'A=(' opens an array
         plain = strip_prefix([w for w in words if not isinstance(w, tuple)])
         if plain and plain[0] in ("export", "declare", "local", "readonly", "typeset"):
             for word in plain[1:]:
@@ -1325,6 +1370,21 @@ def judge_shell(command, cwd="", depth=0):
                 if eq:
                     variables[name] = value
             continue
+        if plain and plain[0] == "printf" and "-v" in plain[1:-1]:
+            # 'printf -v F %s .flow/proof.json' sets F, as an assignment does
+            at = plain.index("-v")
+            rest = plain[at + 2 :]
+            text = rest[0] if rest else ""
+            for arg in rest[1:]:
+                text = text.replace("%s", arg, 1) if "%s" in text else text + arg
+            variables[plain[at + 1]] = text
+            continue
+        if plain and plain[0] in ("read", "mapfile", "readarray"):
+            # 'read F <<< .flow/proof.json' sets F to what it reads
+            names = [w for w in plain[1:] if re.fullmatch(r"[A-Za-z_]\w*", w)]
+            given = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<<<"]
+            if names and given:
+                variables[names[-1]] = given[0]
         if settings_write(words, here):
             verdicts.append(("ask", "Changing the project's triplepstack settings can relax the gates. Confirm with the user first."))
         if hook_config_write(words, here):
@@ -1361,6 +1421,11 @@ def judge_shell(command, cwd="", depth=0):
         if instruction_copy(prog, args):
             verdicts.append(INSTRUCTION_ASK)
         if prog == "git":
+            leading = [
+                a for a in args[: next((n for n, a in enumerate(args) if not a.startswith("-") and (n == 0 or args[n - 1] not in GIT_VALUE_OPTS)), len(args))]
+            ]
+            if any(a == "--exec-path" or a.startswith("--exec-path=") for a in leading):
+                verdicts.append(("ask", "git --exec-path makes git run its commands from another folder. Confirm with the user first."))
             # settings for this run (-c) and settings stored for later runs (git config): both can run programs
             for how, (key, value) in [("git -c", p) for p in git_config_pairs(args)] + [("git config", p) for p in git_config_writes(args)]:
                 name = key.lower()
@@ -1420,8 +1485,10 @@ def judge_shell(command, cwd="", depth=0):
             if found:
                 verdicts.append(found)
             continue
-        if plain and "/" in plain[0] and not plain[0].startswith("/") and not (prog in SHELLS or INTERPRETERS.match(prog) or prog in AWKS):
-            # a script run by its path (./forge.py, scripts/x.sh): judged as what its first line says runs it
+        system = plain and re.match(r"/(?:bin|sbin|usr|opt|nix|snap|System|Library|Applications)/", plain[0])
+        if plain and "/" in plain[0] and not system and not (prog in SHELLS or INTERPRETERS.match(prog) or prog in AWKS):
+            # a script run by its path (./forge.py, scripts/x.sh, /tmp/forge.py): judged as what its first line says
+            # runs it. Installed programs (/usr/bin, /opt/homebrew) are not read.
             text = text_of(plain[0])
             if text and "\0" not in text[:4096]:
                 first = text.split("\n", 1)[0]
@@ -1466,6 +1533,10 @@ def judge_shell(command, cwd="", depth=0):
                 found_any.append(judge_code(text_of(script), here, whole_file=True))
             elif module:
                 found_any.append(judge_code(module_text(module, here), here, whole_file=True))
+                if module in ("code", "pdb"):
+                    # 'python3 -m code < forge.py': the console runs what it reads
+                    found_any += [judge_code(text_of(f), here, whole_file=True) for f in stdin_files or fed]
+                    found_any += [judge_code(text, here) for text in ([] if stdin_files else piped)]
             elif not codes:
                 found_any += [judge_code(text_of(f), here, whole_file=True) for f in stdin_files or fed]
                 found_any += [judge_code(text, here) for text in ([] if stdin_files else piped)]

@@ -611,5 +611,31 @@ class Mig(unittest.TestCase):
         self.assertIn("matches nothing", r.stdout)
 
 
+class SharedPatterns(unittest.TestCase):
+    def test_test_files_are_named_as_flow_names_them(self):
+        """mig.py ships on its own, so it keeps its own copy of flow's test-file pattern, plus fixtures/."""
+        sys.path.insert(0, str(SKILL / "scripts"))
+        sys.path.insert(0, str(SKILL.parent / "triplepstack-flow/scripts"))
+        try:
+            import git_ops
+            import mig
+        finally:
+            del sys.path[:2]
+        for path in (
+            "tests/a.py",
+            "src/cart.test.ts",
+            "src/cart_test.go",
+            "test_cart.py",
+            "tests.py",
+            "Test.java",
+            "integration_test/a.dart",
+            "src/cart.py",
+            "fixtures/a.json",
+        ):
+            with self.subTest(path=path):
+                expected = bool(git_ops.TEST_FILE.search(path)) or path.startswith("fixtures/")
+                self.assertEqual(bool(mig.TEST_FILE.search(path)), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

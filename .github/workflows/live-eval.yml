@@ -35,6 +35,16 @@ on:
         options:
           - full
           - skill
+      min_accuracy:
+        description: "Routing and activation evals fail below this accuracy (0 to 1)"
+        required: true
+        type: string
+        default: "0.85"
+      max_false_positive_rate:
+        description: "... and above this share of negative prompts that trigger a skill (0 to 1)"
+        required: true
+        type: string
+        default: "0.2"
 
 permissions:
   contents: read
@@ -71,6 +81,8 @@ jobs:
           MODE: ${{ inputs.mode }}
           CASES: ${{ inputs.cases }}
           TOOLS: ${{ inputs.tools }}
+          MIN_ACCURACY: ${{ inputs.min_accuracy }}
+          MAX_FP_RATE: ${{ inputs.max_false_positive_rate }}
         run: |
           set -euo pipefail
           mkdir -p evals/logs
@@ -78,13 +90,15 @@ jobs:
             echo "::error::the activation eval loads the plugin into Claude Code, so it needs provider=claude"
             exit 1
           fi
+          # a regression fails the job: accuracy, false triggers and unreadable answers all have limits
+          limits=(--min-accuracy "$MIN_ACCURACY" --max-false-positive-rate "$MAX_FP_RATE" --max-parse-errors 0)
           if [ "$MODE" = "live-review" ]; then
             # fails unless the review reports the seeded missing ownership check, not only when the CLI errors
             python evals/run_eval.py --live-review "$PROVIDER" | tee eval-result.json
           elif [ "$MODE" = "trigger-eval" ]; then
-            python evals/run_eval.py --trigger-eval --provider "$PROVIDER" --cases "$CASES" --trials 3 --out eval-result.json
+            python evals/run_eval.py --trigger-eval --provider "$PROVIDER" --cases "$CASES" --trials 3 "${limits[@]}" --out eval-result.json
           else
-            python evals/run_eval.py --activation-eval --cases "$CASES" --tools "$TOOLS" --trials 3 --transcripts-dir evals/logs --out eval-result.json
+            python evals/run_eval.py --activation-eval --cases "$CASES" --tools "$TOOLS" --trials 3 "${limits[@]}" --transcripts-dir evals/logs --out eval-result.json
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

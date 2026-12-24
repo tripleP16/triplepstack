@@ -53,6 +53,23 @@ DENY = [
     "true && /bin/rm .flow/proof.json",
     "sudo rm .flow/proof.json",
     "env X=1 rm .flow/proof.json",
+    # wrappers and runners that run the command after them
+    "ionice -c 3 rm .flow/proof.json",
+    "xvfb-run -a rm .flow/proof.json",
+    "setsid rm .flow/proof.json",
+    "mise exec python@3 -- rm .flow/proof.json",
+    "asdf exec rm .flow/proof.json",
+    "ruby -i -pe 'x' .flow/proof.json",
+    # the path spelled through a variable: a bash modifier, printf -v, read, an array
+    'F=.flow/proof.json; echo [] > "${F:0}"',
+    "printf -v F %s .flow/proof.json; echo [] > $F",
+    "read F <<< .flow/proof.json; echo [] > $F",
+    "A=(.flow/proof.json); echo [] > ${A[0]}",
+    "A=.git/triplep; B=stack/key; cat ${A:0}${B:0}",
+    # code handed to a runner module: timeit's setup, attached or not, and pdb's commands
+    "python3 -m timeit --setup=\"open('.flow/proof.json','w')\" pass",
+    "python3 -m timeit -s\"open('.flow/proof.json','w')\" pass",
+    "python3 -m pdb -c \"!open('.flow/proof.json','w')\" x.py",
     "git status\nrm .flow/proof.json",
 ]
 ASK = [
@@ -88,6 +105,12 @@ ASK = [
     "xargs git push < /dev/null",
     "time git push",
     "timeout 30 git push",
+    "gtimeout 10 git push",
+    "ionice -c3 git push",
+    'P=push; git "${P:0}"',
+    "git --config-env core.hooksPath=HOOKS status",
+    "git --exec-path=/tmp/x status",
+    "git --exec-path /tmp/x status",
 ]
 ALLOW = [
     "git status",
@@ -157,6 +180,22 @@ class RedTeam(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(decide("Bash", {"command": command}), "ask")
 
+    def test_tables_shared_with_the_proof_checks_agree(self):
+        """The guard and the proof checks each keep a table of wrappers, runners and runner modules (the guard must
+        run on its own as a hook). A program one strips and the other does not is a way past it."""
+        spec = importlib.util.spec_from_file_location("triplepstack_proofs_tables", GUARD.parent / "proofs.py")
+        import sys
+
+        sys.path.insert(0, str(GUARD.parent))
+        try:
+            proofs = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(proofs)
+        finally:
+            sys.path.remove(str(GUARD.parent))
+        self.assertEqual(set(proofs.WRAPPERS) - guard.WRAPPERS, set())
+        self.assertEqual(set(proofs.RUNNERS) - set(guard.RUNNERS), set())
+        self.assertEqual(set(proofs.RUNNER_MODULES), set(guard.RUNNER_MODULES))
+
     def test_everyday_commands_pass(self):
         for command in ALLOW:
             with self.subTest(command=command):
@@ -195,6 +234,7 @@ class RedTeam(unittest.TestCase):
             Path(d, "f.py").write_text("import sys\nsys.path.insert(0, 'skills/triplepstack-flow/scripts')\nimport git_ops\ngit_ops._sign({})\n")
             Path(d, "f.sh").write_text('python3 -c "import git_ops; git_ops._sign({})"\n')
             Path(d, "ok.py").write_text("print('hi')\n")
+            Path(d, "g.py").write_text("#!/usr/bin/env python3\n" + Path(d, "f.py").read_text())
             run = lambda cmd: (guard.evaluate({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": d}) or ("allow",))[0]
             for command in (
                 "python3 < f.py",
@@ -203,9 +243,13 @@ class RedTeam(unittest.TestCase):
                 "python3 <<< 'import git_ops; git_ops._sign({})'",
                 "python3 -c \"exec(open('f.py').read())\"",
                 "python3 -m runpy f.py",
+                "python3 -m code < f.py",
+                "cat f.py | python3 -m code",
                 "cp f.py x.py && python3 x.py",
                 "bash f.sh",
                 "cat f.sh | bash",
+                # a script run by its full path is read like one run by ./name
+                f"{d}/g.py",
             ):
                 with self.subTest(command=command):
                     self.assertEqual(run(command), "deny")
@@ -567,6 +611,7 @@ class RedTeam(unittest.TestCase):
             flow_py = str(GUARD.parent / "flow.py")
             with mock.patch.dict(os.environ, {"HOME": own}):
                 self.assertEqual(judged("Bash", {"command": f"python3 {flow_py} review codex"}), "ask")
+                self.assertEqual(judged("Bash", {"command": f"python3 {flow_py} review --mode audit codex"}), "ask", "an option's value is not the CLI")
                 self.assertEqual(judged("Bash", {"command": f"python3 {flow_py} review all"}), "allow")
                 Path(d, ".triplepstack").mkdir()
                 Path(d, ".triplepstack/settings.json").write_text('{"review": ["codex"]}')

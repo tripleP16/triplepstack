@@ -182,7 +182,7 @@ python3 <skills-dir>/triplepstack-flow/scripts/flow.py version
 
 ## Testing & Empirical Evals
 
-Run the unit tests (10 suites; `tests/run.py` prints the count), release consistency checks, and the eval dry run (39 routing cases, both held-out sets and 45 gate attacks):
+Run the unit tests (10 suites; `tests/run.py` prints the count), release consistency checks, and the eval dry run (40 routing cases, both held-out sets and 45 gate attacks):
 
 ```sh
 python3 tools/release.py check

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Second held-out set, written after the descriptions changed on 2026-12-24 in response to the first set's two misses, so the first set is now a development set. Written as a user would type them, avoiding the descriptions' words (no 'ticket', 'PR', 'user stories', 'legacy', 'migration specs'). Never used to tune a description.",
+  "note": "Second held-out set, written after the descriptions changed on 2026-12-24 in response to the first set's two misses, so the first set is now a development set. Written as a user would type them, avoiding the descriptions' words (no 'ticket', 'PR', 'user stories', 'legacy', 'migration specs'). The greenfield, migration and cross-skill cases from ho2-green-tutoring on were added the same day to give each skill at least six positives. Never used to tune a description.",
   "cases": [
     {"id": "ho2-flow-azure-link", "category": "positive", "expected": "triplepstack-flow",
      "prompt": "https://dev.azure.com/contoso/Shop/_workitems/edit/4411 can you take care of this and get it in front of reviewers?"},
@@ -41,6 +41,28 @@
     {"id": "ho2-bound-backlog", "category": "boundary", "expected": null,
      "prompt": "We have 60 items in our backlog. Help me rank them for next quarter."},
     {"id": "ho2-bound-merge-text", "category": "boundary", "expected": null,
-     "prompt": "Write the description for the merge request I just opened: it adds CSV export to the reports page and fixes the date filter."}
+     "prompt": "Write the description for the merge request I just opened: it adds CSV export to the reports page and fixes the date filter."},
+    {"id": "ho2-green-tutoring", "category": "positive", "expected": "triplepstack-greenfield",
+     "prompt": "My cofounder and I want to start a marketplace matching tutors with students. We have zero code. Walk me through what to build first and write it up so we can hand it to developers."},
+    {"id": "ho2-green-mvp-scope", "category": "positive", "expected": "triplepstack-greenfield",
+     "prompt": "I've got a rough idea for a habit tracker for teams. Interview me until we know what the smallest useful version is, then break it down into things to build."},
+    {"id": "ho2-green-voice-memo", "category": "positive", "expected": "triplepstack-greenfield",
+     "prompt": "Pasting my voice memo transcript about a new app for food trucks to post their locations. Turn this rambling into concrete flows and work we can put on our board."},
+    {"id": "ho2-green-internal-tool", "category": "positive", "expected": "triplepstack-greenfield",
+     "prompt": "We're about to start a brand-new internal tool for HR to track onboarding. Nothing built yet. What should version one include, and what are the pieces of work?"},
+    {"id": "ho2-mig-php-to-node", "category": "positive", "expected": "triplepstack-migration",
+     "prompt": "We inherited a PHP 5 shop from 2009 and are moving it to Node. Go through the old code and list what it really does, the quirks we'd have to keep, and anything that looks like a bug."},
+    {"id": "ho2-mig-vb6", "category": "positive", "expected": "triplepstack-migration",
+     "prompt": "There's a VB6 desktop app our warehouse still runs. We need to rebuild it as a web app. Before anyone writes new code, pull out every business rule it has and show me where each one is."},
+    {"id": "ho2-mig-stored-procs", "category": "positive", "expected": "triplepstack-migration",
+     "prompt": "Half our pricing logic lives in 15-year-old Oracle stored procedures. We're moving to Postgres and a Python service. Document what those procedures actually enforce so nothing gets lost."},
+    {"id": "ho2-mig-audit-old", "category": "positive", "expected": "triplepstack-migration",
+     "prompt": "Nobody on the team understands the old Perl payroll scripts anymore. Read them and tell me what they do, including edge cases and anything insecure, so we can plan replacing them."},
+    {"id": "ho2-bound-new-feature-existing", "category": "boundary", "expected": "triplepstack-flow", "near_neighbour": true,
+     "prompt": "Our shop app already has accounts and orders. Add a wishlist page to it, with tests, ready for the team to look at."},
+    {"id": "ho2-bound-small-port", "category": "boundary", "expected": "triplepstack-flow", "near_neighbour": true,
+     "prompt": "Rewrite this one old date-parsing helper in utils/dates.js in TypeScript, keep its behaviour, and get the change reviewed."},
+    {"id": "ho2-bound-framework-upgrade", "category": "boundary", "expected": null, "near_neighbour": true,
+     "prompt": "Upgrade our Django from 4.2 to 5.1 and tell me which settings changed."}
   ]
 }

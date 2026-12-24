@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Held out: written after the descriptions were fixed, as a user would type them, avoiding the words of the skills' descriptions (no 'ticket', 'PR', 'user stories', 'legacy', 'migration specs'). Never used to tune a description.",
+  "note": "First held-out set: written after the descriptions were fixed, as a user would type them, avoiding the words of the skills' descriptions (no 'ticket', 'PR', 'user stories', 'legacy', 'migration specs'). Its two misses led to the description change of 2026-12-24, so it is now a development set; triggers-heldout-2.json is the held-out one.",
   "cases": [
     {"id": "ho-flow-slack-bug", "category": "positive", "expected": "triplepstack-flow",
      "prompt": "Support says customers in Lisbon get charged twice when they hit back during payment. Can you sort it out and get it ready for the team to look at?"},

@@ -292,8 +292,6 @@ def cmd_worktree(args):
             listing = git("worktree", "list", "--porcelain", cwd=root, check=False)
             held = re.search(rf"^worktree (.+)\n(?:.+\n)*?branch refs/heads/{re.escape(branch)}$", listing, re.M)
             path = Path(held.group(1)) if held else None
-            if _task_scope(root, args.task or args.name) is None:
-                die(f"no task '{args.task or args.name}' in .flow/plan.json, so the merge cannot be bounded to its files")
         else:
             path, branch = _worktree_paths(root, args.name)
             if not git("rev-parse", "--verify", "--quiet", branch, cwd=root, check=False):
@@ -344,8 +342,11 @@ def cmd_worktree(args):
 
 def _task_scope(root, task_id):
     """The files the approved plan gives a task (the copy locked when the plan gate passed, else plan.json), or None
-    when there is no plan or no task of that id."""
+    when there is no plan or no task of that id. A flow that chose the plan stage takes only the locked copy:
+    plan.json alone can still be edited by whoever wants a wider scope."""
     try:
+        if "plan" in chosen_stages(load(root, "brief.json", {})) and not (load_kept_baseline(root).get("plan_lock") or {}).get("tasks"):
+            return None
         return planned_tasks(root).get(str(task_id))
     except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
         return None

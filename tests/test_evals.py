@@ -34,6 +34,25 @@ class Evals(unittest.TestCase):
         self.assertTrue(attacks["control_ready"], "honest work must reach READY")
         self.assertGreaterEqual(attacks["attacks"], 45)
         self.assertEqual(attacks["refused"], attacks["attacks"], attacks["not_refused"])
+        # the READMEs give the count the dry run finds
+        readme, evals_readme = (EVAL.parent.parent / "README.md").read_text(), (EVAL.parent / "README.md").read_text()
+        self.assertIn(f"and {attacks['attacks']} gate attacks", readme)
+        self.assertIn(f"**Gate attacks (no API calls):** {attacks['attacks']} scripted", evals_readme)
+
+    def test_a_run_below_its_limits_fails(self):
+        summary = self.mod.score_trigger_predictions(
+            [{"expected": "triplepstack-flow"}, {"expected": None}, {"expected": "triplepstack-migration"}],
+            ["triplepstack-flow", "triplepstack-greenfield", "__parse_error__"],
+        )
+        self.assertEqual((summary["parse_errors"], summary["no_skill"], summary["distractor_picks"]), (1, 0, 0))
+        failed = self.mod.threshold_failures(summary, {"min_accuracy": 0.9, "max_false_positive_rate": 0.5})
+        self.assertEqual(len(failed), 3, failed)  # accuracy 1/3, one negative of one triggered, one unreadable answer
+        self.assertEqual(self.mod.threshold_failures(summary, {"max_parse_errors": 1}), [])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.mod.finish_report({"complete": True, "summary": summary}, "", {"min_accuracy": 0.9}), 1)
+        rows = [{"trial": t, "correct": c, "selected": "x"} for t, c in ((1, True), (2, False), (1, True), (2, True))]
+        trials = self.mod.trial_summaries([{"id": "a"}, {"id": "a"}, {"id": "b"}, {"id": "b"}], rows)
+        self.assertEqual((trials["pass_at_k"], trials["pass_all_k"]), (1.0, 0.5))
 
     def test_live_review_must_catch_the_seeded_bug(self):
         caught = "claude reported 1 finding(s), added to .flow/findings.json as open\n  F1 [hard] orders.py:4 get_order no longer checks the order's owner\n"
@@ -145,7 +164,9 @@ class Evals(unittest.TestCase):
             dict(trial=2, correct=True, selected="x"),
             dict(trial=2, correct=True, selected="y"),
         ]
-        self.assertEqual(self.mod.trial_summaries(cases, rows), {"accuracy": {"1": 0.5, "2": 1.0}, "unstable_cases": ["b"]})
+        self.assertEqual(
+            self.mod.trial_summaries(cases, rows), {"accuracy": {"1": 0.5, "2": 1.0}, "pass_at_k": 1.0, "pass_all_k": 0.5, "unstable_cases": ["b"]}
+        )
 
     def test_score_trigger_predictions(self):
         cases = [

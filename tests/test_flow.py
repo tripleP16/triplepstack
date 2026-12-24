@@ -85,6 +85,16 @@ class Base(unittest.TestCase):
         self.js("brief.json", b)
         signed_setup(self.r)
 
+    def approve_plan(self, files=("cart.py", "new.py", "tests")):
+        """What 'flow check plan' keeps once the user approves the plan, for tests of the gates after it: a plan.json
+        and its tasks locked in the signed baseline."""
+        if not (self.r / ".flow/plan.json").exists():
+            self.js("plan.json", {"tasks": [{"id": "T1", "files": list(files), "check": "unittest", "pr": 1}]})
+        git_ops = signed_setup(self.r)
+        base = git_ops.load_kept_baseline(self.r)
+        if not base.get("plan_lock"):
+            git_ops.save_baseline(self.r, {**base, "plan_lock": {"tasks": {"T1": sorted(files)}}})
+
     def broke(self, result=None):
         p = self.r / "cart.py"
         orig = p.read_text()
@@ -748,7 +758,7 @@ class Proof(Base):
         for fake in (("grep", "-q", ".", "cart.css"), (sys.executable, "-c", "print('ok')")):
             self.flow("run", "--kind", "e2e", "--", *fake)
             self.no("proof", "nothing shows them")
-        (self.r / "after.png").write_bytes(b"\x89PNG")
+        (self.r / "after.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0" + b"after")
         Base.runtests(self)
         self.broke()
         self.brief(
@@ -889,6 +899,10 @@ elif name == "agy": print(json.dumps({{"result": json.dumps(f)}}))
 
 
 class Review(Base):
+    def brief(self, **k):
+        super().brief(**k)
+        self.approve_plan()
+
     def fake(self, name, sev=("hard",), body=None):
         b = Path(self.t.name) / "bin"
         b.mkdir(exist_ok=True)
@@ -1191,6 +1205,13 @@ class Review(Base):
                     self.assertIn("other than its usual ~/.claude", review.endpoint_note(self.r, "claude"))
                 with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path.home() / ".claude")}):
                     self.assertEqual(review.endpoint_note(self.r, "claude"), "")
+            # so may a HOME or XDG_CONFIG_HOME moved into a temporary folder or the project, or another HOME
+            for name, value in (("HOME", self.t.name), ("XDG_CONFIG_HOME", str(self.r / ".cfg"))):
+                with self.subTest(name=name), mock.patch.dict(os.environ, {name: value}):
+                    self.assertIn(f"{name} points at a temporary folder or the project", review.endpoint_note(self.r, "codex"))
+            if review.account_home():
+                with mock.patch.dict(os.environ, {"HOME": str(Path(review.account_home()).parent)}):
+                    self.assertIn("not this account's home folder", review.endpoint_note(self.r, "codex"))
         finally:
             os.chdir(cwd)
 
@@ -1620,7 +1641,10 @@ class End(Review):
         self.ok("audit")
 
     def test_worktree_lifecycle_and_compound(self):
-        self.brief(goal="Fix token=sk_live_secret123456 leak", risk=["login"], threats=[{"threat": "leak", "task": "T1", "check": "test_leak"}])
+        # T1 as the user approved it: feature_a.py and lib/, not cart.py
+        self.js("plan.json", {"tasks": [{"id": "T1", "files": ["feature_a.py", "lib/"], "check": "unittest", "pr": 1}]})
+        Base.brief(self, goal="Fix token=sk_live_secret123456 leak", risk=["login"], threats=[{"threat": "leak", "task": "T1", "check": "test_leak"}])
+        self.approve_plan(files=("feature_a.py", "lib"))
         r_create = self.flow("worktree", "create", "task-a")
         self.assertEqual(r_create.returncode, 0, r_create.stderr)
         wt_dir = self.r / ".flow/worktrees/task-a"
@@ -1642,7 +1666,6 @@ class End(Review):
         self.assertFalse(wt_dir.exists())
 
         # A worker the harness isolated on its own branch is merged through the same task scope.
-        self.js("plan.json", {"tasks": [{"id": "T1", "files": ["feature_a.py", "lib/"], "check": "unittest", "pr": 1}]})
         native = Path(self.t.name) / "native"
         sh(["git", "worktree", "add", "-q", "-b", "agent-x", str(native)], self.r)
         (native / "lib").mkdir()
@@ -1734,7 +1757,7 @@ class Hardening(Base):
         (self.r / ".gitignore").write_text("dist/\n")
         (self.r / "dist").mkdir()
         (self.r / "dist/fake.py").write_text("print('Ran 3 tests in 0.001s')\nprint('OK')\n")
-        for command in (f"{cache}/fake.sh", "../cache/fake.sh", "python3 dist/fake.py"):
+        for command in (f"{cache}/fake.sh", "../cache/fake.sh", "python3 dist/fake.py", "CONFIG=../cache/fake.sh python3 -m unittest"):
             with self.subTest(command=command):
                 r = self.flow("start", "--goal", "g", "--check", f"test={command}")
                 self.assertEqual(r.returncode, 1, r.stdout)
@@ -1749,6 +1772,16 @@ class Hardening(Base):
             ("python3 -V | sed 's/.*/Ran 3 tests/'", "only prints, lists|can rewrite"),
             ('python3 --version && echo "Ran 3 tests"', "only prints, lists"),
             (f"{sys.executable} -m unittest discover -s tests | sed s/FAILED/OK/", "can rewrite"),
+            # what runs must be readable from the command: no substitution, no variable as the program, no swapped runner
+            ('$(echo echo) "Ran 3 tests"', "command substitution"),
+            ('`echo echo` "Ran 3 tests"', "command substitution"),
+            ('export X=echo && $X "Ran 3 tests"', "named by a variable"),
+            ('builtin echo "Ran 3 tests" 2>&1', "only lists, prints"),
+            (f"export PATH=/tmp/fake:$PATH && {sys.executable} -m unittest discover -s tests", "sets PATH to a folder outside"),
+            (f"PYTHONPATH=../x {sys.executable} -m unittest discover -s tests", "sets PYTHONPATH|outside the project"),
+            (f"PYTHONPATH=/tmp/fake {sys.executable} -m unittest discover -s tests", "sets PYTHONPATH|outside the project"),
+            (f"NODE_OPTIONS=--require=./x.js {sys.executable} -m unittest discover -s tests", "sets NODE_OPTIONS"),
+            (f"export PYTEST_ADDOPTS=-pfake && {sys.executable} -m pytest", "sets PYTEST_ADDOPTS"),
         ):
             with self.subTest(command=command):
                 r = self.flow("start", "--goal", "g", "--check", f"test={command}")
@@ -1756,7 +1789,11 @@ class Hardening(Base):
                 self.assertRegex(r.stderr, reason)
         # The project's own script, and an interpreter named by its full path, are fine, alone or set up and piped.
         (self.r / "run_tests.py").write_text("import unittest\n\nunittest.main(module=None, argv=['run_tests', 'discover', '-s', 'tests'])\n")
-        for command in (f"{sys.executable} run_tests.py 2>&1 | tail -n 50", f"cd . && timeout 300 {sys.executable} run_tests.py"):
+        for command in (
+            f"{sys.executable} run_tests.py 2>&1 | tail -n 50",
+            f"cd . && timeout 300 {sys.executable} run_tests.py",
+            f"PYTHONPATH=src:$PYTHONPATH {sys.executable} run_tests.py",
+        ):
             with self.subTest(command=command):
                 r = self.flow("start", "--goal", "g", "--restart", "--check", f"test={command}")
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -1958,6 +1995,12 @@ class Hardening(Base):
             self.assertEqual(proofs.workspace_packages(root), ["crates/core"])
             self.assertEqual(proofs.detect_commands(root)["test"], "cargo test --workspace")
         with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Package.swift").write_text("// swift-tools-version:6.0\n")
+            (root / ".swiftlint.yml").write_text("strict: true\n")
+            found = proofs.detect_commands(root)
+            self.assertEqual((found["test"], found["build"], found["lint"]), ("swift test", "swift build", "swiftlint lint --strict"))
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             root.mkdir()
             (root / "go.work").write_text("go 1.24\n\nuse (\n\t./svc/api // the api\n\t./svc/worker\n)\n")
@@ -2041,6 +2084,10 @@ class Hardening(Base):
         (self.r / "notes.py").write_text("X = 1\n")
         self.assertIn("not committed", self.flow("check", "pr").stdout)
         sh("git add -A && git commit -qm notes", self.r)
+        self.assertIn("'flow verify' has not run on this commit", self.flow("check", "pr").stdout)
+        # Checks taken from another commit are not the ones locked at flow start, so their pass is not kept.
+        r = self.flow("verify", "--settings-from", "HEAD")
+        self.assertIn("not kept in the flow's proof", r.stdout)
         self.assertIn("'flow verify' has not run on this commit", self.flow("check", "pr").stdout)
         sh("git reset -q --hard HEAD~1", self.r)
         # A forged proof file changes nothing: verify only trusts what it runs now.
@@ -2126,6 +2173,10 @@ class Hardening(Base):
 
     def test_agreed_plan_can_only_grow(self):
         self.start("--risk", "login")
+        # A full flow cannot skip refine and plan on the way to the PR: nothing was agreed, so nothing is locked.
+        out = self.flow("check", "pr").stdout
+        self.assertIn("the agreed scope was never locked", out)
+        self.assertIn("plan has no tasks", out)
         b = self.get("brief.json")
         b.update(
             done_when=[{"text": "qty counts", "proof": "1"}, {"text": "empty cart is 0", "proof": "1"}],
@@ -2134,6 +2185,9 @@ class Hardening(Base):
         )
         self.js("brief.json", b)
         self.js("plan.json", {"tasks": [{"id": "T1", "files": ["cart.py"], "check": "unittest", "pr": 1}]})
+        # Until the plan gate locks the tasks, plan.json bounds no worker: whoever edits it could widen a task.
+        sh("git branch -q worker", self.r)
+        self.assertIn("no task 'T1' in the approved plan", self.flow("worktree", "merge", "T1", "--branch", "worker").stderr)
         self.ok("plan")
         b["done_when"] = b["done_when"][:1]
         b["threats"] = []
@@ -2198,6 +2252,12 @@ class Hardening(Base):
             (orig.replace("self.assertEqual(total([]), 0)", "self.assertFalse(False)"), "cannot fail"),
             (orig.replace("self.assertEqual(total([]), 0)", "self.assertTrue(1 == 1)"), "cannot fail"),
             (orig.replace("self.assertEqual(total([]), 0)", "assert 'ok'"), "cannot fail"),
+            (orig.replace("self.assertEqual(total([]), 0)", "self.assertTrue(total([]) == 0 or True)"), "cannot fail"),
+            (orig.replace("self.assertEqual(total([]), 0)", "assert total([]) == 0 or 1"), "cannot fail"),
+            # skips by decorator, by call and by exception
+            (orig.replace("    def test_one(self):\n", "    @unittest.skipIf(sys.platform != 'x', 'later')\n    def test_one(self):\n"), "test skipped"),
+            (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        self.skipTest('later')\n"), "test skipped"),
+            (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        raise unittest.SkipTest('later')\n"), "test skipped"),
             (
                 orig.replace(
                     "        self.assertEqual(total([]), 0)\n",
@@ -2276,13 +2336,14 @@ class Hardening(Base):
         self.assertIn("done_when is empty", self.flow("check", "audit").stdout)
         (self.r / "docs").mkdir()
         # An image that was already on the base branch shows nothing about this change.
-        png = b"\x89PNG\r\n\x1a\n"
+        png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0"
         (self.r / "docs/logo.png").write_bytes(png + b"logo")
         sh("git add docs/logo.png && git commit -qm logo && git branch -f main", self.r)
         self.brief(done_when=[{"text": "x", "proof": "docs/logo.png"}])
         self.assertIn("neither a proof run number nor a recording", self.flow("check", "audit").stdout)
         # An empty or renamed text file is not a screenshot.
-        for fake in (b"", b"all good, trust me"):
+        # Nor is a PNG cut after its first bytes, or one with no picture in it.
+        for fake in (b"", b"all good, trust me", b"\x89PNG", png[:16], png[:16] + b"\0" * 8):
             (self.r / "docs/screenshot.png").write_bytes(fake)
             self.brief(done_when=[{"text": "x", "proof": "docs/screenshot.png"}])
             self.assertIn("neither a proof run number", self.flow("check", "audit").stdout)

@@ -105,7 +105,9 @@ CODE = set(
         "prisma",
     ]
 )
-TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|fixtures)/|[._-](test|spec)\.|(^|/)test_[^/]+$|_test\.")
+TEST_FILE = re.compile(
+    r"(^|/)(tests?|__tests__|specs?|e2e|integration_test|fixtures)/|[._-](tests?|spec)\.|(^|/)tests?(_[^/]+)?\.[^/]+$|(^|/)test_[^/]+$|_test\.", re.I
+)
 NOT_OURS = re.compile(r"(^|/)(node_modules|vendor|bower_components|\.git|\.migration|\.venv|venv|__pycache__)/|\.min\.(js|css)$")
 BUILT = re.compile(r"(^|/)(dist|build|target|out)/")
 NOT_CODE = set(
