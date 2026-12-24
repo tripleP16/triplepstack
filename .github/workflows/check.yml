@@ -49,6 +49,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - run: npm install -g --ignore-scripts @anthropic-ai/claude-code@2.1.357  # the same install the release verify job uses
+      - run: npm install -g @anthropic-ai/claude-code@2.1.357
       - run: claude plugin validate --strict --profile directory .
       - run: claude plugin validate --strict .claude-plugin/marketplace.json
