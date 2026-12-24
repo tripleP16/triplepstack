@@ -30,6 +30,9 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - `flow review all` lists one problem once when two reviewers anchor it up to 10 lines apart and quote the same code, not only within 3 lines.
 - `flow review all` starts only as many reviewers as `review_budget_usd` has room for, judged by what a review in this flow has cost so far, so one batch run at once cannot overshoot it.
 - The README's post-install step finds the skills folder itself and installs agents and hooks for the same harnesses.
+- Flutter widgets and screens, SwiftUI views, Jetpack Compose screens and Android layouts count as UI files, so a change to one needs a screenshot, recording or passing e2e run like a web page does.
+- Migration explores one or two small flows itself rather than starting subagents; greenfield and migration have anti-rationalization tables like flow's.
+- CI and release no longer run the eval dry run a second time: `tests/run.py` already runs it, gate attacks included.
 - `--live-review` can smoke-test `agy` as well as `claude` and `codex`. README and CHANGELOG drift fixed (the `azure` tracker, the subagents' tools, the explorer's model).
 
 ## [0.3.0] - 2026-12-23

@@ -152,7 +152,11 @@ MIGRATION_FILE = re.compile(
 ROLLBACK_WORDS = re.compile(r"roll\s*-?\s*back|down\s+migration|revert|reversible|expand|contract", re.I)
 UI_FILE = re.compile(
     r"\.(?:tsx|jsx|vue|svelte|astro|html?|css|scss|sass|less|erb|haml|slim|cshtml|razor|xaml|storyboard|xib)$"
-    r"|\.blade\.php$",
+    r"|\.blade\.php$"
+    # mobile: Flutter widgets and screens, SwiftUI views, Jetpack Compose screens and Android layouts
+    r"|(?:^|/)lib/(?:.+/)?(?:widgets?|screens?|pages?|views?|ui|components?)/[^/]+\.dart$|_(?:screen|page|widget|view)\.dart$"
+    r"|(?:View|Screen)\.swift$|(?:^|/)Views?/[^/]+\.swift$"
+    r"|(?:Screen|Composable|Component)s?\.kt$|(?:^|/)ui/(?:.+/)?[^/]+\.kt$|(?:^|/)res/layout[^/]*/[^/]+\.xml$",
     re.I,
 )
 

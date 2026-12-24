@@ -1693,6 +1693,29 @@ class Hardening(Base):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("--check test='(cd api && go test ./...)'", r.stderr)
 
+    def test_mobile_ui_files_need_to_be_shown_working(self):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import gates
+
+        for ui in (
+            "lib/features/cart/widgets/cart_tile.dart",
+            "lib/src/checkout_screen.dart",
+            "ios/App/Views/CartList.swift",
+            "ios/App/CartView.swift",
+            "app/src/main/java/com/x/ui/cart/Cart.kt",
+            "app/src/main/java/com/x/CartScreen.kt",
+            "app/src/main/res/layout/activity_main.xml",
+            "src/App.tsx",
+        ):
+            self.assertTrue(gates.UI_FILE.search(ui), ui)
+        for logic in (
+            "lib/features/cart/cart_repository.dart",
+            "ios/App/CartStore.swift",
+            "app/src/main/java/com/x/data/CartDao.kt",
+            "app/src/main/res/values/strings.xml",
+        ):
+            self.assertFalse(gates.UI_FILE.search(logic), logic)
+
     def test_two_reviewers_anchoring_a_few_lines_apart_report_one_problem(self):
         sys.path.insert(0, str(SKILL / "scripts"))
         import review

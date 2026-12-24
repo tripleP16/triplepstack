@@ -71,6 +71,15 @@ Wait for an explicit yes from the user to the exact list and place that `green e
 
 End with how to build the first one: `triplepstack-flow <first key>`.
 
+## Anti-rationalization
+
+| Temptation | Required action |
+|---|---|
+| "I can guess what they mean." | Ask one short question, or put it in `unsure`. Never invent a fact or a number. |
+| "This story is clear enough without a check." | Give it a criterion someone can test, or keep it out of the export. |
+| "They said yes earlier, so I can export now." | Show the exact list and place `green export` prints, and wait for a yes to that. |
+| "One big story is simpler." | Split it until each story can ship and be checked on its own. |
+
 ## Rules
 
 - Interview in the user's language. Ask once which language the stories should be in, if it could differ.
