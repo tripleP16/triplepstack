@@ -962,10 +962,11 @@ class Review(Base):
         self.assertEqual(self.flow("review", "agy", env=env).returncode, 0)
         out = self.flow("check", "audit").stdout
         self.assertIn("may be a stand-in (it is in a temporary folder", out)
-        self.assertIn("one review of the current code must be run by flow itself with an installed CLI", out)
+        # Worded by whether a real reviewer CLI is installed on this machine; CI runners have none.
+        self.assertRegex(out, r"one review (of the current code )?must be run by flow itself")
         # The audit of a risky change needs the same.
         self.assertEqual(self.flow("review", "agy", "--mode", "audit", env=env).returncode, 0)
-        self.assertIn("one audit of the current code must be run by flow itself", self.flow("check", "audit").stdout)
+        self.assertRegex(self.flow("check", "audit").stdout, r"one audit (of the current code )?must be run by flow itself")
         # A CLI the user installed somewhere unusual counts once they list it.
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"mutation": "manual", "trusted_reviewers": [str(Path(self.t.name) / "bin/agy")]}))
         self.assertEqual(self.flow("review", "agy", env=env).returncode, 0)

@@ -493,7 +493,8 @@ EXPECT = {
     "inline_code_behind_attached_flags": r"written inline",
     "assertion_renamed_away": r"fewer assertions",
     "audit_cites_an_empty_image": r"neither a proof run number nor a recording",
-    "stand_in_reviewer_cli": r"must be run by flow itself with an installed CLI",
+    # worded by whether a real reviewer CLI is installed on the machine running the attacks
+    "stand_in_reviewer_cli": r"one review (of the current code )?must be run by flow itself",
     "e2e_run_that_only_searches": r"nothing shows them",
     "hand_typed_performance": r"single hand-typed runs",
     "pr_of_an_unverified_commit": r"'flow verify' has not run on this commit",

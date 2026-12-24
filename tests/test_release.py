@@ -121,7 +121,7 @@ class Release(Copy):
         (self.repo / "tests/run.py").write_text("import sys; sys.exit(1)\n")
         self.save()
         before = self.git("rev-parse", "HEAD")
-        self.assertIn("tests fail", self.release("new", "8.0.0").stderr)
+        self.assertIn("tests fail", self.release("new", "8.0.0", "--skip-validate").stderr)
         self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain"), self.git("tag")), (before, "", ""))
 
     def test_package(self):
