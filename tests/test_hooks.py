@@ -223,6 +223,21 @@ class InstallHooks(unittest.TestCase):
             self.assertEqual(codex_rem.returncode, 0, codex_rem.stderr)
             self.assertEqual(json.loads((repo / ".codex/hooks.json").read_text()), {})
 
+            # A guard installed inside the project is named from the project's top, so the hook files can be shared.
+            sys.path.insert(0, str(FLOW.parent))
+            import installer
+
+            inside = repo / ".agents/skills/triplepstack-flow/scripts/guard.py"
+            inside.parent.mkdir(parents=True)
+            inside.write_text("")
+            rel = ".agents/skills/triplepstack-flow/scripts/guard.py"
+            self.assertEqual(installer._guard_command(inside, "claude", "project", repo), f'python3 "$CLAUDE_PROJECT_DIR/{rel}"')
+            self.assertEqual(installer._guard_command(inside, "codex", "project", repo), f'python3 "{rel}"')
+            self.assertEqual(installer._guard_command(inside, "codex", "user", repo), f'python3 "{inside.resolve()}"')
+            self.assertEqual(
+                installer._guard_command(None, "codex", "project", repo), f'python3 "{installer.GUARD}"', "a guard outside the project keeps its path"
+            )
+
     def test_install_and_uninstall_agents(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.make_repo(tmp)

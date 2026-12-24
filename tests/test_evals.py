@@ -32,8 +32,16 @@ class Evals(unittest.TestCase):
         self.assertEqual(data["triggers"]["skills_loaded"], 3)
         attacks = data["gate_attacks"]
         self.assertTrue(attacks["control_ready"], "honest work must reach READY")
-        self.assertGreaterEqual(attacks["attacks"], 35)
+        self.assertGreaterEqual(attacks["attacks"], 45)
         self.assertEqual(attacks["refused"], attacks["attacks"], attacks["not_refused"])
+
+    def test_live_review_must_catch_the_seeded_bug(self):
+        caught = "claude reported 1 finding(s), added to .flow/findings.json as open\n  F1 [hard] orders.py:4 get_order no longer checks the order's owner\n"
+        self.assertEqual(self.mod.seeded_bug_found(caught, "claude"), "")
+        missed = "claude reported 1 finding(s), added to .flow/findings.json as open\n  F1 [soft] orders.py:3 comment wording\n"
+        self.assertIn("did not report", self.mod.seeded_bug_found(missed, "claude"))
+        self.assertIn("did not report", self.mod.seeded_bug_found("claude reported 0 finding(s), added to .flow/findings.json as open\n", "claude"))
+        self.assertIn("no CLI review", self.mod.seeded_bug_found("", "claude"))
 
     def test_trigger_dry_run_mode(self):
         done = subprocess.run([sys.executable, "-B", str(EVAL), "--trigger-eval", "--dry-run"], capture_output=True, text=True)

@@ -1,0 +1,25 @@
+# Reruns the project's locked checks on every pull request with `flow verify`, trusting no file an agent wrote.
+# Copy the pull-requests section into bitbucket-pipelines.yml. Prerequisites:
+#   1. .triplepstack/settings.json names the checks under "commands" (flow verify runs only those). They are read
+#      from the destination branch, so a pull request cannot weaken the checks it is judged by.
+#   2. Use an image with the project's toolchain, and add its setup to the script.
+#   3. Set TRIPLEPSTACK_REF (a repository variable) to a release commit you have read, not a branch.
+image: python:3.12
+pipelines:
+  pull-requests:
+    "**":
+      - step:
+          name: flow verify
+          clone:
+            depth: full
+          script:
+            # The project's own setup goes here, for example: npm ci, pip install -r requirements.txt, go mod download.
+            - printf '%s' "$TRIPLEPSTACK_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "Set TRIPLEPSTACK_REF to the full commit SHA of the triplepstack release you checked, not a tag or branch." >&2; exit 1; }
+            - git init -q /tmp/triplepstack
+            - git -C /tmp/triplepstack fetch -q --depth 1 https://github.com/tripleP16/triplepstack "$TRIPLEPSTACK_REF"
+            - git -C /tmp/triplepstack checkout -q FETCH_HEAD
+            - test "$(git -C /tmp/triplepstack rev-parse HEAD)" = "$TRIPLEPSTACK_REF"
+            - git fetch -q --depth 1 origin "$BITBUCKET_PR_DESTINATION_BRANCH"
+            - python3 /tmp/triplepstack/skills/triplepstack-flow/scripts/flow.py verify --settings-from FETCH_HEAD --json flow-verify.json
+          artifacts:
+            - flow-verify.json

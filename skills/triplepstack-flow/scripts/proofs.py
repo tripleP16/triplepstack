@@ -27,6 +27,7 @@ from git_ops import (
     git,
     load,
     private_dir,
+    replace_text,
     repo_root,
     settings,
     signing_on,
@@ -264,10 +265,161 @@ def run_env():
     return env
 
 
+# Programs that run another one: (options that take a value, words before the command). 'timeout 300 pytest' runs pytest.
+WRAPPERS = {
+    "nice": ({"-n", "--adjustment"}, 0),
+    "nohup": (set(), 0),
+    "time": ({"-f", "--format", "-o", "--output"}, 0),
+    "timeout": ({"-s", "--signal", "-k", "--kill-after"}, 1),
+    "gtimeout": ({"-s", "--signal", "-k", "--kill-after"}, 1),
+    "stdbuf": ({"-i", "-o", "-e", "--input", "--output", "--error"}, 0),
+    "ionice": ({"-c", "-n", "-p", "--class", "--classdata"}, 0),
+    "command": (set(), 0),
+    "exec": ({"-a"}, 0),
+    "xvfb-run": ({"-n", "--server-num", "-s", "--server-args", "-f", "--auth-file", "-e", "--error-file", "-p"}, 0),
+    "caffeinate": ({"-t", "-w"}, 0),
+    "chronic": (set(), 0),
+    "sudo": ({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}, 0),
+}
+# Package runners: 'uv run pytest', 'npx jest' and the like run the program named after them.
+RUNNERS = {
+    "uv": {"run"},
+    "poetry": {"run"},
+    "pdm": {"run"},
+    "pipenv": {"run"},
+    "hatch": {"run"},
+    "rye": {"run"},
+    "bundle": {"exec"},
+    "pnpm": {"exec", "dlx"},
+    "yarn": {"exec", "dlx"},
+    "mise": {"exec", "x"},
+    "asdf": {"exec"},
+    "npx": {""},
+    "bunx": {""},
+}
+RUNNER_VALUES = {"--with", "--python", "-p", "--package", "--group", "--extra", "--env-file", "--directory", "--project", "-C", "--dir", "--filter"}
+RUNNER_MODULES = {"timeit", "cProfile", "profile", "trace", "pdb", "runpy", "code"}
+REDIRECT = re.compile(r"^\d*(?:>>?|<|&>>?|>&|<&)")
+
+
+def strip_wrappers(tokens):
+    """The words of the command a wrapper, runner or env prefix runs: 'env -i FOO=1 timeout 300 uv run pytest -q' gives
+    'pytest -q'. Redirections (2>&1, > log) are left out."""
+    words, n = [], 0
+    while n < len(tokens):
+        redirect = REDIRECT.match(tokens[n])
+        if redirect:
+            n += 1 if tokens[n][redirect.end() :] else 2  # '2>&1' and '>log' are one word, '> log' two
+            continue
+        words.append(tokens[n])
+        n += 1
+    for _ in range(10):
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
+            words = words[1:]
+        if not words:
+            break
+        prog = words[0].rsplit("/", 1)[-1]
+        if prog == "env":
+            i, split = 1, None
+            while i < len(words):
+                word = words[i]
+                if word in ("-S", "--split-string") and i + 1 < len(words):
+                    split, i = words[i + 1], i + 2
+                    break
+                if word.startswith(("-S", "--split-string=")) and word not in ("-S",):
+                    split, i = word.split("=", 1)[1] if word.startswith("--") else word[2:], i + 1
+                    break
+                if word in ("-u", "--unset", "-C", "--chdir"):
+                    i += 2
+                elif word == "--":
+                    i += 1
+                    break
+                elif word.startswith("-") or re.fullmatch(r"[A-Za-z_]\w*=.*", word):
+                    i += 1
+                else:
+                    break
+            words = (command_tokens(split) if split is not None else []) + words[i:]
+            continue
+        if prog in WRAPPERS:
+            takes_value, before = WRAPPERS[prog]
+            i = 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in takes_value else 1
+            words = words[i + before :]
+            continue
+        if prog in RUNNERS and (len(words) > 1 and words[1] in RUNNERS[prog] or "" in RUNNERS[prog]):
+            i = 1 if "" in RUNNERS[prog] else 2
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in RUNNER_VALUES else 1
+            words = words[i:]
+            continue
+        break
+    return words
+
+
 def _program(tokens):
-    while tokens and (re.fullmatch(r"[A-Za-z_]\w*=.*", tokens[0]) or tokens[0] in ("env", "/usr/bin/env", "command")):
-        tokens = tokens[1:]
+    tokens = strip_wrappers(tokens)
     return tokens, (tokens[0].rsplit("/", 1)[-1] if tokens else "")
+
+
+def command_steps(command):
+    """The command's && steps, each as the stages of its | pipeline, split outside quotes."""
+    text, steps, stages, start, i, quote = str(command or ""), [], [], 0, 0, ""
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if char == "\\" and quote == '"':
+                i += 2
+                continue
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "\\" or text.startswith("||", i):
+            i += 2  # an escaped character, or '||' (refused on its own as able to hide a failure)
+            continue
+        elif text.startswith("&&", i):
+            stages.append(text[start:i])
+            steps.append(stages)
+            stages, i = [], i + 2
+            start = i
+            continue
+        elif char == "|":
+            stages.append(text[start:i])
+            i += 2 if text.startswith("|&", i) else 1
+            start = i
+            continue
+        i += 1
+    stages.append(text[start:])
+    steps.append(stages)
+    return [[stage.strip() for stage in step] for step in steps]
+
+
+# Steps that only set up the shell for the next one, and filters that pass a check's output on unchanged.
+SETUP_STEPS = {"cd", "pushd", "popd", "export", "set", "source", ".", "ulimit", "umask", "unset"}
+PASS_THROUGH = {"tee", "cat", "tail", "head"}
+
+
+def chain_problem(command):
+    """Why a command chained with && or piped with | could stand in for a real check, or '': a step that only prints,
+    lists or runs code written inline ('python3 --version && echo 1 passed'), or a filter that can rewrite the output
+    ('pytest | sed s/failed/passed/')."""
+    steps = command_steps(command)
+    if len(steps) == 1 and len(steps[0]) == 1:
+        return ""
+    real = False
+    for stages in steps:
+        first = stages[0]
+        prog = _program(command_tokens(first))[1]
+        if prog in SETUP_STEPS and len(stages) == 1:
+            continue
+        if is_noop_cmd(first) or is_trivial_cmd(first) or inline_program(first):
+            return f"its step '{first}' only prints, lists or runs code written inline, which can stand in for a real result"
+        real = True
+        for stage in stages[1:]:
+            if _program(command_tokens(stage))[1] not in PASS_THROUGH:
+                return f"it pipes the output through '{stage}', which can rewrite what the check printed"
+    return "" if real else "none of its steps runs a check"
 
 
 def is_trivial_cmd(command):
@@ -315,6 +467,8 @@ def inline_program(command):
     if prog in AWK:
         return not any(t == "-f" or t.startswith("-f") and not t.startswith("-F") for t in tokens[1:])
     family = "python" if re.match(r"^(?:python|pypy)", prog) else re.sub(r"[\d.]+$", "", prog)
+    if family == "python" and any(a == "-m" and b in RUNNER_MODULES for a, b in zip(tokens, tokens[1:])):
+        return True  # python -m timeit runs a statement written inline; cProfile, trace, pdb and runpy wrap code
     flags, clusters = INLINE_CODE.get(family, ((), ""))
     takes_value, skip = VALUE_FLAGS.get(family, ()), False
     for token in tokens[1:]:
@@ -652,36 +806,93 @@ def detect_commands(root):
 
 # A scanner counts only when the project configures it (or its lockfile is there) and its program is installed.
 # Each row: (files that show the project uses it, program that must be on PATH, command; {file} is the file found).
+# (files, program, command, what it scans): "code" for code, secrets and config, "deps" for known-vulnerable dependencies.
 SCANNERS = (
-    ((".semgrep.yml", ".semgrep.yaml"), "semgrep", "semgrep scan --error --config {file}"),
-    ((".gitleaks.toml",), "gitleaks", "gitleaks detect --no-banner --redact"),
-    (("osv-scanner.toml",), "osv-scanner", "osv-scanner scan source --config {file} -r ."),
-    (("bin/brakeman",), "ruby", "bin/brakeman --no-pager -q"),
-    (("config/brakeman.yml",), "brakeman", "brakeman --no-pager -q"),
-    ((".bandit", "bandit.yaml"), "bandit", "bandit -q -r . -c {file}"),
-    (("Cargo.lock",), "cargo-audit", "cargo audit"),
-    (("go.sum",), "govulncheck", "govulncheck ./..."),
-    (("requirements.txt", "uv.lock", "poetry.lock"), "pip-audit", "pip-audit"),
-    (("pnpm-lock.yaml",), "pnpm", "pnpm audit --audit-level high"),
-    (("package-lock.json", "npm-shrinkwrap.json"), "npm", "npm audit --audit-level=high"),
-    ((".trivyignore", "trivy.yaml"), "trivy", "trivy fs --exit-code 1 --scanners vuln,secret,misconfig ."),
-    ((".checkov.yml", ".checkov.yaml"), "checkov", "checkov -d . --quiet"),
+    ((".semgrep.yml", ".semgrep.yaml"), "semgrep", "semgrep scan --error --config {file}", "code"),
+    ((".gitleaks.toml",), "gitleaks", "gitleaks detect --no-banner --redact", "code"),
+    (("osv-scanner.toml",), "osv-scanner", "osv-scanner scan source --config {file} -r .", "deps"),
+    (("bin/brakeman",), "ruby", "bin/brakeman --no-pager -q", "code"),
+    (("config/brakeman.yml",), "brakeman", "brakeman --no-pager -q", "code"),
+    ((".bandit", "bandit.yaml"), "bandit", "bandit -q -r . -c {file}", "code"),
+    (("Cargo.lock",), "cargo-audit", "cargo audit", "deps"),
+    (("go.sum",), "govulncheck", "govulncheck ./...", "deps"),
+    (("requirements.txt", "uv.lock", "poetry.lock"), "pip-audit", "pip-audit", "deps"),
+    (("pnpm-lock.yaml",), "pnpm", "pnpm audit --audit-level high", "deps"),
+    (("package-lock.json", "npm-shrinkwrap.json"), "npm", "npm audit --audit-level=high", "deps"),
+    ((".trivyignore", "trivy.yaml"), "trivy", "trivy fs --exit-code 1 --scanners vuln,secret,misconfig .", "code deps"),
+    ((".checkov.yml", ".checkov.yaml"), "checkov", "checkov -d . --quiet", "code"),
     # Last: one scanner for any lockfile, when nothing more specific to the ecosystem is installed.
     (
         ("yarn.lock", "bun.lock", "Gemfile.lock", "composer.lock", "pubspec.lock", "gradle.lockfile", "packages.lock.json", "mix.lock", "Pipfile.lock"),
         "osv-scanner",
         "osv-scanner scan source -r .",
+        "deps",
     ),
 )
 
 
 def detect_scanner(root):
-    """The first security scanner this project configures and this machine has, as a command, or ''."""
-    for files, program, command in SCANNERS:
+    """The security scanners this project configures and this machine has, as one command, or '': the first that
+    scans the code and the first that scans the dependencies, so a SAST config does not hide a lockfile's audit."""
+    picked, covered = [], set()
+    for files, program, command, kinds in SCANNERS:
         present = next((f for f in files if (root / f).exists()), None)
-        if present and shutil.which(program):
-            return command.format(file=present)
-    return ""
+        if present and shutil.which(program) and set(kinds.split()) - covered:
+            picked.append(command.format(file=present))
+            covered |= set(kinds.split())
+    return " && ".join(picked)
+
+
+# Where installed programs live: the system's folders and the ones package managers install into.
+PROGRAM_ROOTS = (
+    "/usr/",
+    "/bin/",
+    "/sbin/",
+    "/opt/",
+    "/nix/",
+    "/snap/",
+    "/Library/",
+    "/Applications/",
+    "/System/",
+    "~/.local/bin/",
+    "~/.cargo/bin/",
+    "~/go/bin/",
+    "~/.volta/",
+    "~/.asdf/",
+    "~/.local/share/mise/",
+    "~/.local/pipx/",
+    "~/.local/share/pipx/",
+    "~/.pyenv/",
+    "~/.rbenv/",
+    "~/.nvm/",
+    "~/.bun/",
+    "~/.deno/",
+    "~/.npm-global/",
+    "~/.local/share/pnpm/",
+    "~/Library/pnpm/",
+    "~/.sdkman/",
+    "~/.dotnet/",
+)
+DEPENDENCY_DIRS = {"node_modules", ".venv", "venv", "vendor", "site-packages", ".tox", ".nox"}
+
+
+def installed_program(word, real):
+    """Whether a program named by its path is installed: in the system's or a package manager's folders, the Python
+    running flow, or what PATH finds under that name (a CI tool cache)."""
+    if any(real.startswith(os.path.realpath(os.path.expanduser(p.rstrip("/"))) + os.sep) for p in PROGRAM_ROOTS):
+        return True
+    if real == os.path.realpath(sys.executable):
+        return True
+    found = shutil.which(os.path.basename(word))
+    return bool(found) and os.path.realpath(found) == real
+
+
+def ignored_script(home, real):
+    """Whether git ignores a script in the project (dist/fake.py), outside dependency folders (node_modules, .venv)."""
+    rel = os.path.relpath(real, home)
+    if any(part in DEPENDENCY_DIRS for part in Path(rel).parts):
+        return False
+    return subprocess.run(["git", "check-ignore", "-q", "--", rel], cwd=home, capture_output=True).returncode == 0
 
 
 def outside_project(root, command):
@@ -693,6 +904,8 @@ def outside_project(root, command):
     temp = {os.path.realpath(p) for p in (tempfile.gettempdir(), "/tmp", "/var/tmp")}  # noqa: S108 - folders refused, not used
     own = [os.path.join(home, ".flow"), os.path.join(home, ".git")]
     tokens = command_tokens(command)
+    # the program each step runs, once wrappers are stripped ('timeout 300 /usr/bin/python3 x.py' runs python3)
+    programs = {words[0] for step in command_steps(command) for stage in step for words in [strip_wrappers(command_tokens(stage))] if words}
     for index, token in enumerate(tokens):
         word = token.partition("=")[2] if token.startswith("-") and "=" in token else token
         absolute = word.startswith(("/", "~")) or bool(re.match(r"[A-Za-z]:[\\/]", word))
@@ -703,11 +916,16 @@ def outside_project(root, command):
         in_temp = any(real == t or real.startswith(t + os.sep) for t in temp) or "/var/folders/" in real
         if any(real == o or real.startswith(o + os.sep) for o in own):
             return word
-        if index == 0:
+        inside = real == home or real.startswith(home + os.sep)
+        if inside and script and ignored_script(home, real):
+            return word  # a script git ignores is no part of the project's code: no one reviews it
+        if index == 0 or token in programs:
             if in_temp:
                 return word
-            continue  # the program, such as /usr/bin/python3 or ./gradlew
-        if real == home or real.startswith(home + os.sep):
+            if inside or bool(re.match(r"[A-Za-z]:[\\/]", word)) or installed_program(word, real):
+                continue  # the project's own (./gradlew) or an installed program (/usr/bin/python3, ~/.local/bin/pytest)
+            return word  # ../fake.sh, ~/.cache/fake.sh: a program no one installed or reviews
+        if inside:
             continue
         # outside the project: a file or folder that is there, or a script that is not there yet
         if os.path.exists(real) or script:
@@ -801,6 +1019,9 @@ def command_problem(root, kind, command):
             f"the {kind} command '{command}' chains commands with ;, ||, & or a new line, which can hide a failure. "
             "Use && between steps, or put the steps in a script the project keeps"
         )
+    chained = chain_problem(command)
+    if chained:
+        return f"the {kind} command '{command}' cannot check anything: {chained}. Name the command that runs the project's own check"
     return ""
 
 
@@ -850,27 +1071,6 @@ def split_changes(root, brief):
         else:
             source.append((status, path))
     return base, tree, source, tests
-
-
-def references_test(command, test_paths):
-    """Whether a command names one of the test files, or a folder holding one, by its path."""
-    tokens = command_tokens(command)
-    text = " ".join(tokens)
-    for path in test_paths:
-        stem = path.rsplit(".", 1)[0]
-        dotted = stem.replace("/", ".")
-        for token in tokens:
-            clean = token.split("::", 1)[0].lstrip("./")
-            if clean and (
-                clean in (path, stem, dotted)
-                or dotted.startswith(clean + ".")
-                or (clean.endswith("/") and path.startswith(clean))
-                or path.startswith(clean.rstrip("/") + "/")
-            ):
-                return True
-        if path in text:
-            return True
-    return False
 
 
 # --- journaled edits of the working tree -------------------------------------------------------------------------------
@@ -941,9 +1141,7 @@ class Journal:
         raise SystemExit(143)
 
     def _write(self):
-        tmp = self.folder / "manifest.json.tmp"
-        tmp.write_text(json.dumps({"entries": self.entries}, indent=2), encoding="utf-8")
-        os.replace(tmp, self.folder / "manifest.json")
+        replace_text(self.folder / "manifest.json", json.dumps({"entries": self.entries}, indent=2))
 
     def keep(self, rel):
         if rel in self.seen:
@@ -1068,7 +1266,6 @@ def cmd_repro(args):
         "verified_by": "flow repro",
         "source": [p for _, p in source],
         "tests": tests,
-        "names_test": references_test(command, tests),
         "setup_error": setup_failure(code, output),
         "base_exit": None,
         "base_setup_error": False,
@@ -1128,8 +1325,6 @@ def cmd_perf(args):
     root = repo_root()
     brief = load(root, "brief.json")
     command = display_of(args.command)
-    if is_trivial_cmd(command) or inline_program(command):
-        die(f"'{command}' measures nothing: run the real benchmark the project keeps")
     problem = command_problem(root, "benchmark", command)
     if problem:
         die(problem)

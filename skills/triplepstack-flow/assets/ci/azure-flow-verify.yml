@@ -1,0 +1,36 @@
+# Reruns the project's locked checks on every pull request with `flow verify`, trusting no file an agent wrote.
+# Save as azure-pipelines.yml, or add the job to yours, and turn on build validation for the target branch's policy so
+# pull requests run it. Prerequisites:
+#   1. .triplepstack/settings.json names the checks under "commands" (flow verify runs only those). They are read
+#      from the target branch, so a pull request cannot weaken the checks it is judged by.
+#   2. Add the project's toolchain setup before the verify step.
+#   3. Pin TRIPLEPSTACK_REF to a release commit you have read, not a branch.
+trigger: none
+pr:
+  branches:
+    include: ["*"]
+variables:
+  TRIPLEPSTACK_REF: ""  # the full 40-character commit SHA of the release you checked; a tag or branch can move
+jobs:
+  - job: flow_verify
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+        fetchDepth: 0
+        persistCredentials: false
+      # The project's own setup goes here, for example: npm ci, pip install -r requirements.txt, go mod download.
+      - bash: |
+          set -euo pipefail
+          printf '%s' "$TRIPLEPSTACK_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "Set TRIPLEPSTACK_REF to the full commit SHA of the triplepstack release you checked, not a tag or branch." >&2; exit 1; }
+          git init -q "$AGENT_TEMPDIRECTORY/triplepstack"
+          git -C "$AGENT_TEMPDIRECTORY/triplepstack" fetch -q --depth 1 https://github.com/tripleP16/triplepstack "$TRIPLEPSTACK_REF"
+          git -C "$AGENT_TEMPDIRECTORY/triplepstack" checkout -q FETCH_HEAD
+          test "$(git -C "$AGENT_TEMPDIRECTORY/triplepstack" rev-parse HEAD)" = "$TRIPLEPSTACK_REF"
+          target="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+          git fetch -q --depth 1 origin "$target"
+          python3 "$AGENT_TEMPDIRECTORY/triplepstack/skills/triplepstack-flow/scripts/flow.py" verify --settings-from FETCH_HEAD --json flow-verify.json
+        displayName: flow verify
+      - publish: flow-verify.json
+        artifact: flow-verify
+        condition: always()

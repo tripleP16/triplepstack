@@ -230,8 +230,13 @@ def cmd_new(args):
         if item.get("name") == "triplepstack":
             item["version"] = new
     MARKETPLACE.write_text(json.dumps(market, indent=2) + "\n", encoding="utf-8")
-    changes = CHANGES.read_text(encoding="utf-8")
-    CHANGES.write_text(changes.replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1), encoding="utf-8")
+    changes = CHANGES.read_text(encoding="utf-8").replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1)
+    # The links at the bottom: [Unreleased] now compares from the new tag, and the new version gets its own comparison.
+    link = re.search(rf"^\[Unreleased\]: (\S+)/compare/v{re.escape(old)}\.\.\.HEAD$", changes, re.M)
+    if link:
+        base = link.group(1)
+        changes = changes.replace(link.group(0), f"[Unreleased]: {base}/compare/v{new}...HEAD\n[{new}]: {base}/compare/v{old}...v{new}", 1)
+    CHANGES.write_text(changes, encoding="utf-8")
     found = problems(f"v{new}")
     if found:
         git("checkout", "--", ".")

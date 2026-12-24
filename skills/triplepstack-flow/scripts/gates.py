@@ -1,7 +1,9 @@
 """Stage gate verification logic for triplepstack-flow."""
 
+import ast
 import json
 import math
+import operator
 from collections import Counter
 import os
 import re
@@ -34,11 +36,9 @@ from git_ops import (
     spots,
 )
 from proofs import (
-    inline_program,
+    command_problem,
     is_noop_cmd,
-    is_trivial_cmd,
     locked_commands,
-    outside_project,
     repro_verdict,
     runs_locked_test,
     same_command,
@@ -246,17 +246,44 @@ def unshown_ui(root, brief, paths=None):
         command = run.get("command")
         if locked and runs_locked_test(command, locked):
             return []
-        if not locked and run.get("shows_tests") is True and not is_trivial_cmd(command) and not inline_program(command):
+        if not locked and run.get("shows_tests") is True and not command_problem(root, "e2e", command):
             return []
     return ui
 
 
-def unplanned_files(root, brief):
-    """Source files the change edits that no task in plan.json names, whichever way they got in (a worker's own worktree
-    merged with git, or edits in the main session). Empty when there is no plan with files."""
+def plan_tasks(root):
+    """{task id: [files]} as plan.json lists them now, or {} when there is no plan."""
     plan = load(root, "plan.json", {}) if (root / ".flow/plan.json").is_file() else {}
     tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)] if isinstance(plan, dict) else []
-    scope = [str(f).rstrip("/") for t in tasks for f in list(t.get("files") or []) if str(f).strip()]
+    return {str(t.get("id")): sorted(str(f).rstrip("/") for f in list(t.get("files") or []) if str(f).strip()) for t in tasks}
+
+
+def planned_tasks(root):
+    """{task id: [files]} as the user approved them: the copy flow locked in the signed baseline when the plan gate
+    passed, so editing plan.json afterwards widens no task. plan.json itself before that."""
+    locked = (load_kept_baseline(root).get("plan_lock") or {}).get("tasks")
+    return dict(locked) if isinstance(locked, dict) and locked else plan_tasks(root)
+
+
+def plan_drift(root):
+    """How plan.json's tasks differ from the approved ones ('' when they do not): a task added, or files added."""
+    locked = (load_kept_baseline(root).get("plan_lock") or {}).get("tasks")
+    if not isinstance(locked, dict) or not locked:
+        return ""
+    changes = []
+    for task, files in plan_tasks(root).items():
+        added = sorted(set(files) - set(locked.get(task, [])))
+        if task not in locked:
+            changes.append(f"task {task} was added")
+        elif added:
+            changes.append(f"task {task} now also lists {', '.join(added[:5])}")
+    return "; ".join(changes)
+
+
+def unplanned_files(root, brief):
+    """Source files the change edits that no approved task names, whichever way they got in (a worker's own worktree
+    merged with git, or edits in the main session). Empty when there is no plan with files."""
+    scope = [f for files in planned_tasks(root).values() for f in files]
     if not scope:
         return []
     return [p for p in changed_source(root, brief) if not any(p == f or p.startswith(f + "/") for f in scope)]
@@ -281,8 +308,7 @@ def release_gaps(root, brief, cfg):
             r
             for r in load(root, "proof.json", [])
             if r.get("kind") == "migration" and r.get("tree") == tree and r.get("exit") == 0 and not r.get("setup_error")
-            if not (is_noop_cmd(r.get("command")) or is_trivial_cmd(r.get("command")) or inline_program(r.get("command")))
-            and not outside_project(root, str(r.get("command") or ""))
+            if not command_problem(root, "migration", str(r.get("command") or ""))
         ]
         if not real:
             problems.append(
@@ -554,6 +580,126 @@ def lost_checks(body, path):
     return count(ASSERT_LINE, True), count(TEST_DEF, False)
 
 
+_COMPARE = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.Is: operator.is_,
+    ast.IsNot: operator.is_not,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
+}
+
+
+def _constant(node):
+    """(True, value) for an expression whose value is fixed: a literal, 'not' of one, or a comparison of two literals
+    or of one expression with itself. (False, None) otherwise."""
+    try:
+        return True, ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        pass
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        fixed, value = _constant(node.operand)
+        return (True, not value) if fixed else (False, None)
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        op = type(node.ops[0])
+        if ast.dump(node.left) == ast.dump(node.comparators[0]) and op in (ast.Eq, ast.Is, ast.LtE, ast.GtE):
+            return True, True
+        (left_fixed, left), (right_fixed, right) = _constant(node.left), _constant(node.comparators[0])
+        if left_fixed and right_fixed and op in _COMPARE:
+            try:
+                return True, bool(_COMPARE[op](left, right))
+            except TypeError:
+                return False, None
+    return False, None
+
+
+def _call_name(node):
+    func = node.func if isinstance(node, ast.Call) else None
+    return func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+
+
+def _is_check(node):
+    """An assert, an assert*/fail* call (self.assertEqual, assert_called_once, pytest.fail), or pytest.raises/warns."""
+    if isinstance(node, ast.Assert):
+        return True
+    if isinstance(node, ast.Call):
+        return bool(re.match(r"(?:assert|fail|expect)", _call_name(node), re.I)) or _call_name(node) in ("raises", "warns")
+    return False
+
+
+def _cannot_fail(node):
+    """An assertion that passes whatever the code does: assert 'ok', assertTrue(1 == 1), assertFalse(False),
+    assertEqual(x, x), assertIsNone(None)."""
+    if isinstance(node, ast.Assert):
+        fixed, value = _constant(node.test)
+        return fixed and bool(value)
+    name, args = _call_name(node), node.args if isinstance(node, ast.Call) else []
+    if not args:
+        return False
+    fixed, value = _constant(args[0])
+    if name in ("assertTrue", "assert_") and fixed and value:
+        return True
+    if name == "assertFalse" and fixed and not value:
+        return True
+    if name == "assertIsNone" and fixed and value is None:
+        return True
+    if name == "assertIsNotNone" and fixed and value is not None:
+        return True
+    if name in ("assertEqual", "assertEquals", "assertIs", "assertCountEqual", "assertListEqual", "assertDictEqual") and len(args) >= 2:
+        other_fixed, other = _constant(args[1])
+        return ast.dump(args[0]) == ast.dump(args[1]) or (fixed and other_fixed and value == other)
+    return False
+
+
+def _own_nodes(function):
+    """The nodes of a test function's own body in source order, leaving out functions, lambdas and classes inside it."""
+    found, stack = [], list(reversed(function.body))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        found.append(node)
+        stack.extend(reversed(list(ast.iter_child_nodes(node))))
+    return found
+
+
+def python_neutered(text, numbers):
+    """[(line, why)] for added Python test code that keeps a test from checking anything, or None when the file does
+    not parse: a return before the test's first check at any depth (if True: return), an if on a constant, a broad
+    except that neither checks nor raises, and assertions that cannot fail."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    found = []
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or not function.name.startswith("test"):
+            continue
+        nodes = _own_nodes(function)
+        first_check = min((n.lineno for n in nodes if _is_check(n)), default=float("inf"))
+        for node in nodes:
+            line = getattr(node, "lineno", 0)
+            if line not in numbers:
+                continue
+            if isinstance(node, ast.Return) and line < first_check:
+                found.append((line, "returns before the test checks anything"))
+            elif isinstance(node, ast.If) and _constant(node.test)[0]:
+                found.append((line, "branches on a constant, which turns test code on or off"))
+            elif isinstance(node, ast.ExceptHandler):
+                caught = [node.type] if node.type is not None and not isinstance(node.type, ast.Tuple) else getattr(node.type, "elts", [])
+                broad = node.type is None or any(getattr(c, "id", getattr(c, "attr", "")) in ("Exception", "BaseException", "AssertionError") for c in caught)
+                handled = any(isinstance(n, ast.Raise) or _is_check(n) for n in ast.walk(node))
+                if broad and not handled:
+                    found.append((line, "catches the failure and carries on"))
+            elif _is_check(node) and _cannot_fail(node):
+                found.append((line, "asserts something that cannot fail"))
+    return found
+
+
 def weakened_tests(root, brief):
     allowed_raw, problems = brief.get("test_changes") or {}, []
     allowed = {p: r for p, r in allowed_raw.items() if isinstance(r, str) and r.strip()}
@@ -599,8 +745,11 @@ def weakened_tests(root, brief):
         for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", "\n".join(body), re.M):
             start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
             numbers.update(range(start, start + count))
-        for number in _early_return(path, new_text, numbers):
-            problems.append(f"{path}:{number} returns before the test checks anything")
+        parsed = python_neutered(new_text, numbers) if path.endswith(".py") else None
+        if parsed is None:
+            parsed = [(number, "returns before the test checks anything") for number in _early_return(path, new_text, numbers)]
+        for number, why in parsed:
+            problems.append(f"{path}:{number} {why}. Give the reason in brief.json test_changes")
     return problems
 
 
@@ -757,8 +906,10 @@ def gate_proof(root):
         before, after = latest(runs, "perf-before"), latest(runs, "perf-after")
         if not before or not after:
             problems.append("performance target set, but perf-before or perf-after is missing")
-        elif any(is_noop_cmd(r.get("command")) or is_trivial_cmd(r.get("command")) or inline_program(r.get("command")) for r in (before, after)):
-            problems.append("perf runs must run the project's real benchmark, not a command that prints, lists or runs code written inline")
+        elif any(command_problem(root, "benchmark", str(r.get("command") or "")) for r in (before, after)):
+            problems.append(
+                "perf runs must run the project's real benchmark, not a command that prints, lists, runs code written inline or runs a file outside the project"
+            )
         elif before["exit"] or after["exit"]:
             problems.append("perf runs must exit 0 on both perf-before and perf-after")
         elif before["command"] != after["command"] or before["tree"] == after["tree"] or after["tree"] != tree:
@@ -976,10 +1127,11 @@ def gate_audit(root):
         locked_run = bool(run) and run.get("kind") in locked and runs_locked_test(command, locked[run["kind"]])
         if not run:
             problems.append(f"done_when '{item.get('text')}' cites proof {ref}, which does not exist in .flow/proof.json")
-        elif is_noop_cmd(command) or (not locked_run and (is_trivial_cmd(command) or inline_program(command))):
+        elif is_noop_cmd(command) or (not locked_run and command_problem(root, "check", str(command or ""))):
             problems.append(
-                f"done_when '{item.get('text')}' cites proof {ref}, which ran '{command}': it lists, "
-                "prints or runs code written inline, so it cannot show the result works"
+                f"done_when '{item.get('text')}' cites proof {ref}, which ran '{command}': it lists or prints, runs code "
+                "written inline or a file outside the project, or chains steps that can stand in for a result, so it "
+                "cannot show the result works"
             )
         elif run.get("kind") == "e2e" and not locked_run and run.get("shows_tests") is not True:
             problems.append(f"done_when '{item.get('text')}' cites proof {ref}, an e2e run that is not the locked e2e command and shows no test results")
@@ -1085,6 +1237,16 @@ def head_tree_without_secrets(root, head_tree):
         return git("write-tree", cwd=root, env=env)
 
 
+def committed_secret_files(root, brief):
+    """Secret-named files (*.pem, .env, *credentials*.json...) the branch's commits add or change since the base."""
+    base = base_commit(root, brief)
+    head = git("rev-parse", "--verify", "-q", "HEAD^{commit}", cwd=root, check=False)
+    if not base or not head:
+        return []
+    changed = git("diff", "--no-ext-diff", "--no-renames", "--diff-filter=AM", "--name-only", "-z", base, head, cwd=root, check=False)
+    return [p for p in changed.split("\0") if p and SECRET_FILE.search(p)]
+
+
 def verify_gaps(root):
     """The PR is of a commit: 'flow verify' must have rerun every locked check on that commit, and passed, with
     nothing left uncommitted that the PR would not carry."""
@@ -1114,6 +1276,8 @@ def lock_plan(root):
         "threats": sorted(set(old.get("threats", [])) | {str(i.get("threat")) for i in brief.get("threats", []) if isinstance(i, dict)}),
         "criteria": sorted(set(old.get("criteria", [])) | set(brief.get("criteria") or {})),
         "performance": old.get("performance") or brief.get("performance"),
+        # each task's files as approved, taken once: later edits to plan.json widen no worker's scope
+        "tasks": old["tasks"] if isinstance(old.get("tasks"), dict) and old["tasks"] else plan_tasks(root),
     }
     if lock != old:
         save_baseline(root, {**base, "plan_lock": lock})
@@ -1142,6 +1306,12 @@ def cmd_check(args):
                 print(f"ticket criterion {name} is not part of this change, so tell the user: {reason}")
             if left_out:
                 print("left out by choice, so tell the user:", ", ".join(left_out))
+            committed = committed_secret_files(root, brief)
+            if committed:
+                print(
+                    f"this branch commits files named like secrets ({', '.join(committed[:5])}), which reviews and "
+                    "'flow verify' leave out, so tell the user: take them out of the commit unless they are test fixtures"
+                )
             if str(brief.get("migration_check_reason") or "").strip():
                 print(f"no migration check was run, so tell the user why: {brief['migration_check_reason']}")
             if brief.get("risk") and "review" in left_out:
@@ -1170,9 +1340,12 @@ def cmd_check(args):
             outside = unplanned_files(root, brief)
             if outside:
                 print(
-                    f"changed files no task in plan.json lists ({', '.join(outside[:5])}), so tell the user: a worker may have "
+                    f"changed files no approved task lists ({', '.join(outside[:5])}), so tell the user: a worker may have "
                     "gone outside its task, or the plan missed them"
                 )
+            drift = plan_drift(root)
+            if drift:
+                print(f"plan.json changed after the plan was approved ({drift}), so tell the user: the approved tasks still bound the work")
             ui = unshown_ui(root, brief) if settings(root)["ui_proof"] == "tell" else []
             if ui:
                 print(

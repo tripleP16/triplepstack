@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keeps the skill's folder clean
 
-from gates import GATES, cmd_check, is_noop_cmd, weakened_tests
+from gates import GATES, cmd_check, is_noop_cmd, planned_tasks, weakened_tests
 from git_ops import (
     DEFAULTS,
     MODES,
@@ -301,6 +301,11 @@ def cmd_worktree(args):
         if path is not None and path.is_dir() and git("status", "--porcelain", cwd=path, check=False):
             die(f"worktree {path} has uncommitted changes; commit them inside the worktree before merging")
         scope = _task_scope(root, args.task or args.name)
+        if scope is None and not args.allow_outside:
+            die(
+                f"no task '{args.task or args.name}' in the approved plan, so the merge cannot be bounded to its files: "
+                "name the task with --task, or merge with --allow-outside after the user agrees"
+            )
         if scope is not None:
             fork = git("merge-base", "HEAD", branch, cwd=root)
             touched = [p for p in git("diff", "--name-only", fork, branch, cwd=root).splitlines() if p]
@@ -338,16 +343,12 @@ def cmd_worktree(args):
 
 
 def _task_scope(root, task_id):
-    """The files plan.json gives a task, or None when there is no plan or no task of that id."""
-    path = root / ".flow/plan.json"
-    if not path.is_file():
-        return None
+    """The files the approved plan gives a task (the copy locked when the plan gate passed, else plan.json), or None
+    when there is no plan or no task of that id."""
     try:
-        tasks = json.loads(path.read_text(encoding="utf-8")).get("tasks", [])
-    except (json.JSONDecodeError, AttributeError):
+        return planned_tasks(root).get(str(task_id))
+    except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
         return None
-    task = next((t for t in tasks if isinstance(t, dict) and str(t.get("id")) == str(task_id)), None)
-    return [str(f) for f in task.get("files", [])] if task else None
 
 
 def _scrub(text):

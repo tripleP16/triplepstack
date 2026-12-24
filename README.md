@@ -95,8 +95,8 @@ All three skills support automatic discovery when relevant, or explicit invocati
 | `triplepstack-flow review` | Fresh-context review of your branch (changes nothing) |
 | `triplepstack-flow why does this test fail` | Failing repro first, root cause, minimal fix, proof |
 | `flow status` | Resumes an in-progress flow: prints current stage, completed gates, locked commands, open findings, review spend, plan progress, open worktrees, and next stage file |
-| `flow verify [--clean-copy] [--json FILE]` | Reruns the locked checks on the committed code and trusts no file flow wrote; works in CI from the `commands` setting, with ready workflows in `skills/triplepstack-flow/assets/ci/` for GitHub Actions and GitLab CI |
-| `flow pr-feedback [--pr N]` | After the PR is open: adds its unresolved review threads and failing CI checks (GitHub, GitLab) to the findings, so the fix gate settles them before the next push |
+| `flow verify [--clean-copy] [--json FILE]` | Reruns the locked checks on the committed code and trusts no file flow wrote; works in CI from the `commands` setting, with ready workflows in `skills/triplepstack-flow/assets/ci/` for GitHub Actions, GitLab CI, Azure Pipelines and Bitbucket Pipelines |
+| `flow pr-feedback [--pr N]` | After the PR is open: adds its unresolved review threads (every page, with their replies) and failing CI checks (GitHub, GitLab) to the findings, so the fix gate settles them before the next push |
 | `flow worktree create\|merge\|clean\|list` | Manages isolated git worktrees under `.flow/worktrees/` for parallel tasks or visual before/after checks |
 | `flow compound [--write docs/solutions/...]` | Distills settled invariants, security mitigations, and review lessons into a secret-scrubbed Markdown note for repo memory |
 | `triplepstack-greenfield` | Interviews you, maps flows, writes stories, exports issues |
@@ -157,7 +157,7 @@ Put overrides in `~/.triplepstack/settings.json` (global) or `.triplepstack/sett
 | `review_budget_usd` | `0` | The most the CLI reviews of one flow may cost, in dollars, as their CLIs report it; `flow review` stops and asks past it (0: no limit) |
 | `antipatterns` | `tell` | `tell` reports advisory regex hits; `must_fix` blocks proof gate |
 | `stops` | `plan, pr` | Mandatory human stops (`pr` cannot be removed) |
-| `review`, `audit` | `[]` (fresh subagent) | Reviewer CLIs flow may send the diff to without asking: `claude`, `codex`, `agy` |
+| `review`, `audit` | `[]` (fresh subagent) | Reviewer CLIs flow may send the diff to without asking: `claude`, `codex`, `agy`. `flow review all` uses only these and refuses when the list is empty; the guard asks before `flow review <cli>` sends code to a CLI not listed here |
 | `host` | detected from the remote | `github`, `gitlab`, `bitbucket` or `azure`: picks the guide for opening the PR |
 | `tracker` | asks | `linear`, `jira`, `github`, `gitlab` or `azure` for bare keys like `ENG-123` |
 | `ticket_updates` | `ask` | `never` stops offering to update tickets after opening a PR |
@@ -182,7 +182,7 @@ python3 <skills-dir>/triplepstack-flow/scripts/flow.py version
 
 ## Testing & Empirical Evals
 
-Run the unit tests (10 suites; `tests/run.py` prints the count), release consistency checks, and the eval dry run (39 routing cases, both held-out sets and 35 gate attacks):
+Run the unit tests (10 suites; `tests/run.py` prints the count), release consistency checks, and the eval dry run (39 routing cases, both held-out sets and 45 gate attacks):
 
 ```sh
 python3 tools/release.py check

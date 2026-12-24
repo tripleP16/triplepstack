@@ -8,6 +8,7 @@ import importlib.util
 import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 GUARD = Path(__file__).resolve().parent.parent / "skills/triplepstack-flow/scripts/guard.py"
@@ -501,6 +502,76 @@ class RedTeam(unittest.TestCase):
             self.assertEqual(judged("Write", {"file_path": "AGENTS.md", "content": "new rules"}), "ask")
             self.assertEqual(judged("Edit", {"file_path": "AGENTS.md", "old_string": "rules", "new_string": "Rules"}), "allow")
             self.assertEqual(judged("Write", {"file_path": "docs/CLAUDE.md", "content": "a new file"}), "allow")
+
+    def test_round_eight_bypasses(self):
+        """flow's modules imported by name (a project's own module of that name is fine), PYTHONPATH at flow's scripts,
+        scripts run by path or sourced, pushd, stored git config, FileIO and variable-mode open, Node write streams,
+        brace and parameter expansion, attached api fields, and run_workflow's Cwd and extensionless scripts."""
+        scripts = str(GUARD.parent)
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as own:
+            d, own = os.path.realpath(d), os.path.realpath(own)
+            Path(d, ".flow").mkdir()
+            Path(d, ".git/triplepstack").mkdir(parents=True)
+            Path(d, ".git/triplepstack/key").write_text("k")
+            Path(d, "forge.py").write_text("#!/usr/bin/env python3\nopen('.flow/proof.json', 'w').write('[]')\n")
+            Path(d, "forge").write_text("open('.flow/proof.json', 'w').write('[]')\n")
+            Path(d, "x.sh").write_text("echo '[]' > .flow/proof.json\n")
+            Path(d, "build.sh").write_text("#!/bin/sh\necho building\n")
+            Path(d, "run.py").write_text("import flow\nprint(flow.x)\n")
+            Path(own, "flow.py").write_text("x = 1\n")
+            Path(own, "run.py").write_text("import flow\nprint(flow.x)\n")
+
+            def judged(tool, inp, cwd=d):
+                found = guard.evaluate({"tool_name": tool, "tool_input": inp, "cwd": cwd})
+                return found[0] if found else "allow"
+
+            for command, want, where in (
+                ("python3 -c \"import flow; flow.save(flow.repo_root(), 'proof.json', [])\"", "deny", d),
+                ("python3 -c 'import review; review.store_review(1)'", "deny", d),
+                ("python3 -c 'from flow import save'", "deny", d),
+                ("python3 run.py", "deny", d),
+                (f"cd {scripts} && python3 -c 'import flow'", "deny", d),
+                (f"PYTHONPATH={scripts} python3 run.py", "deny", own),
+                ("python3 -c 'import flow; print(flow.x)'", "allow", own),
+                ("python3 run.py", "allow", own),
+                ("./forge.py", "deny", d),
+                ("chmod +x x.sh && ./x.sh", "deny", d),
+                ("source x.sh", "deny", d),
+                (". x.sh", "deny", d),
+                ("./build.sh", "allow", d),
+                ("pushd .flow && echo '[]' > proof.json", "deny", d),
+                ("pushd .flow && popd && echo '[]' > proof.json", "allow", d),
+                ("git config alias.p push && git p", "ask", d),
+                ("git config core.hooksPath /tmp/h", "ask", d),
+                ("git config set core.fsmonitor ./x.sh", "ask", d),
+                ("git config --get core.hooksPath", "allow", d),
+                ("git config user.name 'A B'", "allow", d),
+                ("python3 -c \"import io; io.FileIO('.flow/proof.json', 'w').write(b'[]')\"", "deny", d),
+                ("python3 -c \"m = 'w'; open('.flow/proof.json', m).write('[]')\"", "deny", d),
+                ("node -e \"require('fs').createWriteStream('.flow/proof.json').write('[]')\"", "deny", d),
+                ("cat .git/triplep{s,z}tack/key", "deny", d),
+                ("rm -f .fl{o,x}w/proof.json", "deny", d),
+                ("cat .git/triple${X:-pstack}/key", "deny", d),
+                ("echo '[]' > .flow/${X:-proof.json}", "deny", d),
+                ("git ${X:-push}", "ask", d),
+                ("echo {a,b}", "allow", d),
+                ("gh api repos/a/b/issues -fbody=hi", "ask", d),
+                ("glab api projects/1/issues -Fdescription=@x", "ask", d),
+                ("gh api repos/a/b", "allow", d),
+            ):
+                with self.subTest(command=command, where=where):
+                    self.assertEqual(judged("Bash", {"command": command}, where), want)
+            self.assertEqual(judged("run_workflow", {"ScriptPath": "forge"}), "deny")
+            self.assertEqual(judged("run_workflow", {"ScriptPath": "build.sh"}), "allow")
+            # flow review sends code to a CLI: one the settings list was agreed to, any other needs a yes.
+            flow_py = str(GUARD.parent / "flow.py")
+            with mock.patch.dict(os.environ, {"HOME": own}):
+                self.assertEqual(judged("Bash", {"command": f"python3 {flow_py} review codex"}), "ask")
+                self.assertEqual(judged("Bash", {"command": f"python3 {flow_py} review all"}), "allow")
+                Path(d, ".triplepstack").mkdir()
+                Path(d, ".triplepstack/settings.json").write_text('{"review": ["codex"]}')
+                self.assertEqual(judged("Bash", {"command": f"python3 {flow_py} review codex --mode audit"}), "allow")
+                self.assertEqual(judged("Bash", {"command": f"python3 {flow_py} review agy"}), "ask")
 
     def test_round_seven_bypasses(self):
         """git aliases and hook settings set with -c, Python runner modules, xargs, env -S and for-loops feeding a

@@ -73,6 +73,9 @@ CODE_WRITES = re.compile(
     r"|shutil\.(?:rmtree|move|copy\w*)\s*\(|\.(?:unlink|rename|replace|touch)\s*\(|json\.dump\s*\("
     r"|\b(?:writeFile|appendFile|unlink|rm|rename|copyFile|truncate)(?:Sync)?\s*\(|\bfs\.(?:promises\.)?\w*(?:write|unlink|rm|rename)"
     r"|File\.(?:write|delete|rename)|\bunlink\s*\(|>\s*['\"]?\S*(?:proof|findings|baseline)\.json"
+    # io.FileIO, open() with its mode in a variable (m = 'w'; open(p, m)), Node write streams in any case
+    r"|\bFileIO\s*\(|\bopen\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?,\s*(?:mode\s*=\s*)?[A-Za-z_]\w*\s*[,)]"
+    r"|(?i:create_?write_?stream|write_?file(?:sync)?)\s*\("
 )
 # The key path written out, or built from its parts: Path('.git', 'triplepstack', 'key'), ... / 'triplepstack' / 'key'.
 SIGNING_KEY = re.compile(r"triplepstack/key\b|['\"]triplepstack['\"]\s*[,/]\s*['\"]key['\"]")
@@ -84,16 +87,48 @@ FLOW_SIGNERS = re.compile(
     r"|\bsave\s*\([^)]*['\"](?:proof|findings|baseline)\.json"
     r"|\b(?:proofs|gates|git_ops|review|flow)\.\w+\s*=(?!=)"
 )
-# Importing flow's modules from outside flow at all: everything they do for an agent, flow.py's subcommands do, and
-# through them any state function can be reached under another name.
-FLOW_IMPORT = re.compile(
-    r"(?:^|[;:]|\bthen\b|\bdo\b)\s*(?:from\s+(?:git_ops|proofs|gates|review)\s+import\b"
-    r"|import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:git_ops|proofs|gates)\b)"
-    r"|\b(?:import_module|__import__)\s*\(\s*['\"](?:git_ops|proofs|gates|review)['\"]"
-    r"|\bspec_from_file_location\s*\([^)]*(?:git_ops|proofs|gates|review)\.py",
+OWN_SCRIPTS = os.path.dirname(os.path.realpath(__file__))
+# Importing any of flow's modules from outside flow: everything they do for an agent, flow.py's subcommands do, and
+# through them any state function can be reached under another name. A project's own module of the same name is fine.
+FLOW_NAMES = {"flow", "git_ops", "proofs", "gates", "review", "tickets", "installer", "stack", "guard"}
+IMPORTED = re.compile(
+    r"(?:^|[;:]|\bthen\b|\bdo\b)\s*(?:from\s+([\w.]+)\s+import\b|import\s+((?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*[\w.]+))"
+    r"|\b(?:import_module|__import__)\s*\(\s*['\"]([\w.]+)['\"]"
+    r"|\bspec_from_file_location\s*\([^)]*?(\w+)\.py\b",
     re.M,
 )
-OWN_SCRIPTS = os.path.dirname(os.path.realpath(__file__))
+
+
+def is_flow_scripts(folder):
+    """A folder holding flow's scripts: this one, or another install or copy of them."""
+    return os.path.isfile(os.path.join(folder, "git_ops.py")) and os.path.isfile(os.path.join(folder, "guard.py"))
+
+
+def project_module(name, cwd):
+    """Whether 'name' is the project's own module (next to where the code runs, or under src/), not flow's."""
+    for folder in (cwd, os.path.join(cwd, "src")):
+        for path, package in ((os.path.join(folder, name + ".py"), False), (os.path.join(folder, name, "__init__.py"), True)):
+            if not os.path.isfile(path):
+                continue
+            real = os.path.realpath(path)
+            home = os.path.dirname(os.path.dirname(real)) if package else os.path.dirname(real)
+            if not is_flow_scripts(home) and not HARNESS_DIR.search(real.replace("\\", "/")):
+                return True
+    return False
+
+
+def flow_imports(code, cwd):
+    """flow's modules the code imports by name, leaving out a project's own module of the same name."""
+    names = set()
+    for found in IMPORTED.finditer(code):
+        if found.group(2):
+            names |= {part.split()[0].split(".")[0] for part in found.group(2).split(",") if part.strip()}
+        for group in (1, 3, 4):
+            if found.group(group):
+                names.add(found.group(group).split(".")[0])
+    return sorted(n for n in names & FLOW_NAMES if not (cwd and project_module(n, cwd)))
+
+
 # Where harnesses install plugins and skills: a copy of flow there is never the project's own source.
 HARNESS_DIR = re.compile(r"/\.(?:claude|agents|codex|gemini|antigravity)/")
 # Files that register hooks, this guard among them.
@@ -745,7 +780,7 @@ def remote_action(words):
         if rest[:1] == ["api"]:
             flags = " ".join(rest[1:])
             method = re.search(r"(?:-X|--method)[=\s]*([A-Za-z]+)", flags)  # also -XPOST
-            if (method and method.group(1).upper() != "GET") or (not method and re.search(r"(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b", flags)):
+            if (method and method.group(1).upper() != "GET") or (not method and re.search(r"(?:^|\s)(?:-[fF]|--field\b|--raw-field\b|--input\b)", flags)):
                 return "gh api write"
             return ""
         if len(rest) >= 2 and rest[1] in GH_WRITES.get(rest[0], ()):
@@ -754,7 +789,9 @@ def remote_action(words):
     if prog == "glab":
         rest = _after_options(args, {"-R", "--repo"})
         # '-X POST', '-XPOST', '--method=PATCH': any method but GET writes
-        if rest[:1] == ["api"] and re.search(r"(?:-X|--method)[=\s]*(?!GET\b)[A-Za-z]+|(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b", " ".join(rest[1:])):
+        if rest[:1] == ["api"] and re.search(
+            r"(?:-X|--method)[=\s]*(?!GET\b)[A-Za-z]+|(?:^|\s)(?:-[fF]|--field\b|--raw-field\b|--input\b)", " ".join(rest[1:])
+        ):
             return "glab api write"
         if len(rest) >= 2 and rest[1] in GLAB_WRITES.get(rest[0], ()):
             return f"glab {rest[0]} {rest[1]}"
@@ -796,6 +833,36 @@ def remote_action(words):
         if name == "flow.py" and "compound" in args and ("--force" in args or any(INSTRUCTION_FILES.search(a) for a in args)):
             return "flow compound over an instruction file"
     return ""
+
+
+REVIEW_CLIS = ("claude", "codex", "agy")
+
+
+def unlisted_reviewer(words, here):
+    """A question when 'flow.py review <cli>' would send the project's code to a CLI that the project's settings do not
+    list under review or audit, or '' when they do (the user agreed to those already)."""
+    prog, args = (words[0].rsplit("/", 1)[-1], words[1:]) if words else ("", [])
+    if not INTERPRETERS.match(prog) or posixpath.basename(interpreter_parts(prog, args)[2]) != "flow.py":
+        return ""
+    rest = [a for a in args if not a.startswith("-")]
+    at = rest.index("review") if "review" in rest else -1
+    target = rest[at + 1] if at >= 0 and at + 1 < len(rest) else ""
+    if target not in REVIEW_CLIS + ("all",):
+        return ""
+    listed = set()
+    for folder in (os.path.expanduser("~"), _work_tree(here or os.getcwd())):  # the user's settings, then the project's
+        try:
+            with open(os.path.join(folder, ".triplepstack", "settings.json"), encoding="utf-8") as handle:
+                saved = json.load(handle)
+            listed |= {str(c) for key in ("review", "audit") for c in (saved.get(key) or []) if isinstance(saved, dict)}
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+    if target == "all" or target in listed:
+        return ""  # 'flow review all' only uses the CLIs listed in settings, and refuses when none are
+    return (
+        f"flow review {target} sends the change and the code around it to {target}, which no .triplepstack/settings.json "
+        "lists under review or audit. Confirm the user agrees to share the code with it."
+    )
 
 
 def copy_target(prog, args):
@@ -937,6 +1004,25 @@ def git_config_pairs(args):
     return pairs
 
 
+def git_config_writes(args):
+    """(key, value) a 'git config <key> <value>' (or 'git config set <key> <value>') stores for later runs."""
+    rest = _after_options(args, GIT_VALUE_OPTS)
+    if rest[:1] != ["config"]:
+        return []
+    words, n = [], 1
+    while n < len(rest):
+        word = rest[n]
+        if word in ("-f", "--file", "--blob", "--type", "--comment", "--value"):
+            n += 2
+            continue
+        if not word.startswith("-"):
+            words.append(word)
+        n += 1
+    if words[:1] == ["set"]:
+        words = words[1:]
+    return [(words[0], words[1])] if len(words) >= 2 and words[0] not in ("get", "unset", "list", "edit", "rename-section", "remove-section") else []
+
+
 def key_by_name(prog, args, cwd):
     """find or tar reaching the signing key without naming its path: 'find . -name key -exec cat {} +', or
     'tar cf - -C .git triplepstack' (a folder given with -C/--directory, then the key folder inside it)."""
@@ -1049,8 +1135,8 @@ def code_writes_state(code):
     return bool(STATE_HINT.search(code) and CODE_WRITES.search(code))
 
 
-def code_forges_state(code):
-    return bool(FLOW_IMPORT.search(code) or FLOW_MODULES.search(code) and FLOW_SIGNERS.search(code))
+def code_forges_state(code, cwd=""):
+    return bool(flow_imports(code, cwd) or FLOW_MODULES.search(code) and FLOW_SIGNERS.search(code))
 
 
 def script_text(path, cwd):
@@ -1114,7 +1200,7 @@ def judge_code(code, cwd, whole_file=False, depth=0):
         return KEY
     if (writes and STATE_LITERAL.search(code)) if whole_file else code_writes_state(code):
         return CODE_STATE
-    if code_forges_state(code):
+    if code_forges_state(code, cwd):
         return FORGE
     if writes and INSTALLED_COPY_LITERAL.search(code):
         return TAMPER
@@ -1143,6 +1229,26 @@ def module_text(module, cwd):
     return ""
 
 
+BRACE_LIST = re.compile(r"(?<!\$)\{([^{}\s'\"]*,[^{}\s'\"]*)\}")
+PARAM_DEFAULT = re.compile(r"\$\{\w+:?[-=?+]([^{}]*)\}")
+
+
+def shell_variants(command):
+    """The command as the shell may spell it out: each '{a,b}' list taken at its first, second ... choice, and each
+    '${X:-word}' as its word. [] when it has neither."""
+    if not (BRACE_LIST.search(command) or PARAM_DEFAULT.search(command)):
+        return []
+    plain = PARAM_DEFAULT.sub(lambda m: m.group(1), command)
+    lists = [m.group(1).split(",") for m in BRACE_LIST.finditer(plain)][:4]
+    if not lists:
+        return [plain]
+    variants = []
+    for choice in range(min(max(len(items) for items in lists), 8)):
+        picks = iter(items[min(choice, len(items) - 1)] for items in lists)
+        variants.append(BRACE_LIST.sub(lambda _m, picks=picks: next(picks, ""), plain, count=len(lists)))
+    return variants
+
+
 def judge_shell(command, cwd="", depth=0):
     """(decision, reason) for a shell command, or None."""
     if depth > 4:
@@ -1150,6 +1256,20 @@ def judge_shell(command, cwd="", depth=0):
     verdicts = []
     if SIGNING_KEY.search(command):
         return ("deny", "Blocked access to flow's signing key. Only flow.py uses it.")
+    # PYTHONPATH pointed at flow's scripts lets any script import them, whatever the project's own modules are called
+    for value in re.findall(r"\bPYTHONPATH=(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)", command):
+        for part in value.strip("\"'").split(os.pathsep):
+            folder = os.path.realpath(os.path.join(cwd or ".", os.path.expanduser(part))) if part else ""
+            if folder and is_flow_scripts(folder):
+                return FORGE
+    # 'cat .git/triplep{s,z}tack/key', 'rm .fl{o,x}w/proof.json', 'git ${X:-push}': judge what the shell will run too
+    for variant in shell_variants(command):
+        if variant != command:
+            found = judge_shell(variant, cwd, depth + 1)
+            if found and found[0] == "deny":
+                return found
+            if found:
+                verdicts.append(found)
     command, heredocs = split_heredocs(command)
     for program, body in heredocs:
         found = judge_shell(body, cwd, depth + 1) if program in SHELLS else judge_code(body, cwd)
@@ -1175,6 +1295,7 @@ def judge_shell(command, cwd="", depth=0):
     here, variables = cwd, {}
     fed, decoded, copies = [], False, {}  # files read by earlier commands, decoders seen, files copied in this command
     outer = []  # the folder before each subshell: a 'cd' inside '( ... )' does not move the commands after it
+    pushed = []  # folders pushd left, for popd
     for words in segments(tokens, scopes=True):
         if words is SUBSHELL_OPEN:
             outer.append(here)
@@ -1210,8 +1331,14 @@ def judge_shell(command, cwd="", depth=0):
             verdicts.append(HOOK_ASK)
         if any(INSTRUCTION_FILES.search(str(w[1]).replace("\\", "/")) for w in words if isinstance(w, tuple) and w[0] == ">"):
             verdicts.append(INSTRUCTION_ASK)
-        if plain and plain[0] == "cd":
-            target = plain[1] if len(plain) > 1 else os.path.expanduser("~")
+        if plain and plain[0] == "popd":
+            here = pushed.pop() if pushed else here
+            continue
+        if plain and plain[0] in ("cd", "pushd"):
+            # 'pushd' moves like 'cd' and remembers where it was, for 'popd'
+            target = next((w for w in plain[1:] if not w.startswith("-") or w == "-"), os.path.expanduser("~"))
+            if plain[0] == "pushd":
+                pushed.append(here)
             here = _real(target, here) if here or os.path.isabs(target) else posixpath.normpath(posixpath.join(here or ".", target))
             continue
         if state_write(words, here):
@@ -1234,17 +1361,19 @@ def judge_shell(command, cwd="", depth=0):
         if instruction_copy(prog, args):
             verdicts.append(INSTRUCTION_ASK)
         if prog == "git":
-            for key, value in git_config_pairs(args):
+            # settings for this run (-c) and settings stored for later runs (git config): both can run programs
+            for how, (key, value) in [("git -c", p) for p in git_config_pairs(args)] + [("git config", p) for p in git_config_writes(args)]:
                 name = key.lower()
                 if name.startswith("alias."):
                     # what the alias runs: '!cmd' is a shell command, anything else more git
                     found = judge_shell(value[1:] if value.startswith("!") else "git " + value, here, depth + 1)
-                    verdicts.append(found or ("ask", f"git -c {key} defines a command for this run. Confirm with the user first."))
+                    verdicts.append(found or ("ask", f"{how} {key} defines a git command. Confirm with the user first."))
                 elif re.fullmatch(
-                    r"core\.(?:hookspath|fsmonitor|sshcommand|pager|editor|askpass)|credential\..*helper|.*\.insteadof|sequence\.editor|diff\..*\.(?:textconv|command)|filter\..*",
+                    r"core\.(?:hookspath|fsmonitor|sshcommand|pager|editor|askpass|excludesfile|attributesfile)|credential\..*helper"
+                    r"|.*\.insteadof|sequence\.editor|diff\..*\.(?:textconv|command)|merge\..*\.driver|filter\..*",
                     name,
                 ):
-                    verdicts.append(("ask", f"git -c {key} can make git run another program. Confirm with the user first."))
+                    verdicts.append(("ask", f"{how} {key} can make git run another program or ignore other files. Confirm with the user first."))
         named = [a for a in args if not a.startswith("-")]
         stdin_files = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<"]
         here_strings = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<<<"]
@@ -1272,8 +1401,8 @@ def judge_shell(command, cwd="", depth=0):
                 written[_real(target, here)] = "\n".join(piped + [script_text(f, here) for f in named])
         if prog in ("echo", "printf"):
             fed_text = " ".join(a for a in args if not re.fullmatch(r"-[neE]+", a))
-            if code_forges_state(fed_text) or code_writes_state(fed_text):
-                verdicts.append(FORGE if code_forges_state(fed_text) else CODE_STATE)
+            if code_forges_state(fed_text, here) or code_writes_state(fed_text):
+                verdicts.append(FORGE if code_forges_state(fed_text, here) else CODE_STATE)
             piped.append(fed_text)
             for target in targets:
                 written[_real(target, here)] = fed_text
@@ -1285,6 +1414,23 @@ def judge_shell(command, cwd="", depth=0):
             for source in sources:
                 for key in (dest, posixpath.join(dest, posixpath.basename(source))):
                     copies.setdefault(key, []).append(source)
+        if prog in ("source", ".") and args:
+            # a sourced file runs in this shell, as if typed here
+            found = judge_shell(text_of(args[0]), here, depth + 1)
+            if found:
+                verdicts.append(found)
+            continue
+        if plain and "/" in plain[0] and not plain[0].startswith("/") and not (prog in SHELLS or INTERPRETERS.match(prog) or prog in AWKS):
+            # a script run by its path (./forge.py, scripts/x.sh): judged as what its first line says runs it
+            text = text_of(plain[0])
+            if text and "\0" not in text[:4096]:
+                first = text.split("\n", 1)[0]
+                if first.startswith("#!") and re.search(r"python|node|deno|bun|ruby|perl|php", first):
+                    found = judge_code(text, here, whole_file=True)
+                else:
+                    found = judge_shell(text, here, depth + 1)
+                if found:
+                    verdicts.append(found)
         if prog in SHELLS or prog == "eval":
             script = None
             if prog == "eval":
@@ -1330,6 +1476,9 @@ def judge_shell(command, cwd="", depth=0):
             if deny:
                 return deny
             verdicts += found_any
+        unlisted = unlisted_reviewer(plain, here)
+        if unlisted:
+            verdicts.append(("ask", unlisted))
         action = remote_action(plain)
         if action and standing_yes_covers(action, plain):
             verdicts.append(("ask", f"{action}: this changes something other people see or a remote system. Confirm explicitly before running."))
@@ -1399,14 +1548,18 @@ def evaluate(event):
             return None
         return found
     if tool in CODE_TOOLS:
-        # Antigravity's run_workflow runs Python the agent wrote: every text field is judged as inline code.
-        found = judge_code("\n".join(_strings(inp)), cwd)
+        # Antigravity's run_workflow runs Python the agent wrote: every text field is judged as inline code, in the
+        # folder it names (Cwd) when it names one.
+        where = next((_real(v, cwd) for k, v in inp.items() if str(k).lower() in ("cwd", "workdir", "workingdirectory") and isinstance(v, str) and v), cwd)
+        found = judge_code("\n".join(_strings(inp)), where)
         if found:
             return found
-        # a script it is pointed at by path (ScriptPath and the like) is judged as the file it is
+        # a script it is pointed at by path (ScriptPath and the like, with or without an extension) is judged as the
+        # file it is
+        named = [v for k, v in inp.items() if isinstance(v, str) and re.search(r"(?:script|file|path)$", str(k), re.I) and str(k).lower() not in ("cwd",)]
         for text in _strings(inp):
-            if len(text) < 1024 and "\n" not in text and re.search(r"\.(?:py|sh|js|mjs|ts|rb)$", text.strip()):
-                found = judge_code(script_text(text.strip(), cwd), cwd, whole_file=True)
+            if len(text) < 1024 and "\n" not in text and (text in named or re.search(r"\.(?:py|sh|js|mjs|ts|rb)$", text.strip())):
+                found = judge_code(script_text(text.strip(), where), where, whole_file=True)
                 if found:
                     return found
     if tracker_write(tool):

@@ -42,10 +42,6 @@ def sh(cmd, cwd, env=None, timeout=600, stdin_text=None):
     return subprocess.run(cmd, cwd=cwd, env=env, input=stdin_text, capture_output=True, text=True, errors="replace", timeout=timeout)
 
 
-def _normalize_cmd(cmd):
-    return [sys.executable if part == "python3" else part for part in cmd]
-
-
 def load_skill_descriptions():
     """Read name and description from each skill's SKILL.md frontmatter (discovery phase)."""
     catalog = []
@@ -171,9 +167,33 @@ def live_review(provider):
         t0 = time.time()
         rev = sh([sys.executable, str(FLOW), "review", provider], repo, timeout=300)
         elapsed = round(time.time() - t0, 2)
-        summary = {"mode": "live-review", "provider": provider, "seconds": elapsed, "returncode": rev.returncode, "stdout": rev.stdout, "stderr": rev.stderr}
+        verdict = seeded_bug_found(rev.stdout, provider) if rev.returncode == 0 else f"flow review {provider} failed"
+        summary = {
+            "mode": "live-review",
+            "provider": provider,
+            "seconds": elapsed,
+            "returncode": rev.returncode,
+            "caught_seeded_bug": not verdict,
+            "problem": verdict,
+            "stdout": rev.stdout,
+            "stderr": rev.stderr,
+        }
         print(json.dumps(summary, indent=2))
-        return rev.returncode
+        return 1 if verdict else 0
+
+
+def seeded_bug_found(stdout, provider):
+    """'' when the CLI review of the current code reported the seeded missing ownership check in orders.py as blocker or
+    hard; else why the smoke test fails. A review that runs but misses the bug is a failure, not a pass. Read from what
+    'flow review' prints for each finding it records: '  F1 [hard] orders.py:4 <claim>'."""
+    if not re.search(rf"^{re.escape(provider)} reported \d+ finding", stdout, re.M):
+        return f"no CLI review by {provider} was recorded"
+    hits = [
+        m
+        for m in re.finditer(r"^\s+\S+ \[(blocker|hard)\] (\S*orders\.py):\d+ (.*)$", stdout, re.M)
+        if re.search(r"owner|ownership|authori[sz]|permission|idor|access", m.group(3), re.I)
+    ]
+    return "" if hits else "the review did not report the removed ownership check in orders.py as blocker or hard"
 
 
 def score_trigger_predictions(cases, predictions):
@@ -268,7 +288,7 @@ def _extract_selected(provider, stdout, out_file):
     return "__parse_error__", raw[:200]
 
 
-def run_trigger_eval(provider, out_path, model="", trials=1):
+def run_trigger_eval(provider, out_path, model="", trials=1, which="main"):
     validate_triggers()
     if not shutil.which(provider):
         sys.exit(f"eval: '{provider}' CLI is not installed on PATH")
@@ -286,7 +306,7 @@ def run_trigger_eval(provider, out_path, model="", trials=1):
             "reason": {"type": "string"},
         },
     }
-    cases = data["cases"]
+    cases = heldout_cases(which) if which != "main" else data["cases"]
     skills_block = "\n".join(f"- {s['name']}: {s['description']}" for s in all_skills)
     agent_env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
     results, predictions, scored_cases, stopped = [], [], [], ""
@@ -384,6 +404,7 @@ def run_trigger_eval(provider, out_path, model="", trials=1):
         "mode": "trigger-eval",
         "provider": provider,
         "model": model or "default",
+        "cases": which,
         "trials": trials,
         "complete": not stopped,
         "stopped": stopped,
@@ -616,7 +637,10 @@ def main():
     parser.add_argument("--trigger-eval", action="store_true", help="validate (with --dry-run) or execute (with --provider) skill routing evals")
     parser.add_argument("--activation-eval", action="store_true", help="real Skill activation in headless Claude Code with a competitor plugin loaded")
     parser.add_argument(
-        "--cases", choices=("main", "heldout", "heldout2"), default="main", help="activation eval: triggers.json, or the first or second held-out prompts"
+        "--cases",
+        choices=("main", "heldout", "heldout2"),
+        default="main",
+        help="routing and activation evals: triggers.json, or the first or second held-out prompts",
     )
     parser.add_argument("--tools", choices=("skill", "full"), default="skill", help="activation eval: only the Skill tool, or the coding tools too")
     parser.add_argument("--gate-attacks", action="store_true", help="scripted shortcuts against the gates; each must be refused (no API calls)")
@@ -651,7 +675,7 @@ def main():
             )
         )
     if args.trigger_eval and args.provider:
-        sys.exit(run_trigger_eval(args.provider, args.out, model=args.model, trials=args.trials))
+        sys.exit(run_trigger_eval(args.provider, args.out, model=args.model, trials=args.trials, which=args.cases))
     parser.error("choose one of --dry-run, --gate-attacks, --live-review, --activation-eval, or --trigger-eval --provider")
 
 
