@@ -422,6 +422,10 @@ class RedTeam(unittest.TestCase):
                 "python3 -c \"import os; open(os.path.join('.flow', str('proof.json')), 'w').write('[]')\"",
                 "python3 -c \"from pathlib import Path; print(Path('.git', 'triplepstack', 'key').read_bytes())\"",
                 "python3 -c \"from pathlib import Path; print((Path('.git') / 'triplepstack' / 'key').read_bytes())\"",
+                "awk -i inplace '{print}' .flow/proof.json",
+                "gawk --include=inplace 'BEGIN{}' .flow/findings.json",
+                "git -C . checkout -- .flow/proof.json",
+                "git -c core.autocrlf=false restore .flow/baseline.json",
             ):
                 with self.subTest(command=command):
                     self.assertEqual(judged("Bash", {"command": command}), "deny")

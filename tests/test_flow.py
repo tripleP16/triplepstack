@@ -1599,6 +1599,17 @@ class Hardening(Base):
         self.assertFalse(proofs.runs_locked_test("go test ./... -exec /tmp/fake", "go test ./..."))
         self.assertTrue(proofs.runs_locked_test("go test ./... -run TestCart", "go test ./..."))
 
+    def test_a_locked_check_cannot_run_a_script_outside_the_project(self):
+        fake = Path(self.t.name) / "fake_tests.py"
+        fake.write_text("print('Ran 3 tests in 0.001s')\nprint('OK')\n")
+        r = self.flow("start", "--goal", "g", "--check", f"test=python3 {fake}")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("which is outside the project", r.stderr)
+        # The project's own script, and an interpreter named by its full path, are fine.
+        (self.r / "run_tests.py").write_text("import unittest\n\nunittest.main(module=None, argv=['run_tests', 'discover', '-s', 'tests'])\n")
+        r = self.flow("start", "--goal", "g", "--check", f"test={sys.executable} run_tests.py")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_recorded_runs_drop_runner_hooks_and_temporary_path_folders(self):
         sys.path.insert(0, str(SKILL / "scripts"))
         import proofs
@@ -1884,6 +1895,14 @@ class Hardening(Base):
         orig = p.read_text()
         for text, msg in (
             (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        return\n"), "returns before the test checks anything"),
+            (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        return True  # flaky\n"), "returns before the test checks anything"),
+            (
+                orig.replace(
+                    "        self.assertEqual(total([]), 0)\n",
+                    "        try:\n            self.assertEqual(total([]), 1)\n        except Exception:\n            pass\n",
+                ),
+                "keeps a test from checking anything",
+            ),
             (orig.replace("self.assertEqual(total([]), 0)", "self.assertEqual(2, 2)"), "tautological dummy assertion"),
             (orig.replace("self.assertEqual(total([]), 0)", "assert 1"), "tautological dummy assertion"),
             (orig.replace("    def test_empty(self):\n        self.assertEqual(total([]), 0)\n", ""), "fewer assertions"),
@@ -2037,7 +2056,8 @@ class Hardening(Base):
         self.assertNotIn("one review must be run by flow itself", self.flow("check", "audit").stdout)
 
     def test_secrets_stay_out_of_review_prompts(self):
-        self.brief()
+        # Not only the diff: the goal and the other parts of the prompt are redacted too.
+        self.brief(goal="Rotate the key ASIA" + "Q" * 16 + " and the hook secret whsec_" + "w" * 24 + " and npm_" + "n" * 36)
         # A secret file committed on main and removed in this change must not show as a deletion either.
         sh(
             "git checkout -q main && printf 'TOKEN=old_secret_value\\n' > prod.env && git add -A && git commit -qm env"
@@ -2050,7 +2070,7 @@ class Hardening(Base):
         )
         self.assertEqual(self.flow("prompt", "review").returncode, 0)
         text = (self.r / ".flow/review-prompt.md").read_text()
-        for leaked in ("ghp_aaaa", "hunter22", "AIzabbbb", "xoxb-1111", "sk-ant-cccc", "old_secret_value", "prod.env"):
+        for leaked in ("ghp_aaaa", "hunter22", "AIzabbbb", "xoxb-1111", "sk-ant-cccc", "old_secret_value", "prod.env", "ASIAQQQQ", "whsec_www", "npm_nnnn"):
             self.assertNotIn(leaked, text, leaked)
         self.assertIn("[REDACTED]", text)
 

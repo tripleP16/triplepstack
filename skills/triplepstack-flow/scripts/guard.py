@@ -556,7 +556,7 @@ def awk_parts(args):
             codes.append(nxt)
             i += 2
             continue
-        if arg in ("-F", "-v", "--assign", "--field-separator"):
+        if arg in ("-F", "-v", "--assign", "--field-separator", "-i", "--include"):  # '-i inplace' is not the program
             i += 2
             continue
         if arg.startswith("-"):
@@ -770,7 +770,11 @@ def state_write(words, cwd):
         return False
     prog = posixpath.basename(plain[0])
     args = plain[1:]
-    if prog in WRITE_PROGRAMS or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
+    # gawk edits its files in place with '-i inplace' (also '-iinplace', '--include=inplace', '--include inplace')
+    awk_inplace = prog in AWKS and any(
+        a in ("-iinplace", "--include=inplace") or (a in ("-i", "--include") and args[n + 1 : n + 2] == ["inplace"]) for n, a in enumerate(args)
+    )
+    if awk_inplace or prog in WRITE_PROGRAMS or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
         named = [a for a in args if not a.startswith("-")]
         if any(protected_state(a, cwd) for a in named):
             return True
@@ -784,8 +788,13 @@ def state_write(words, cwd):
         return any(a.startswith("of=") and (protected_state(a[3:], cwd) or guard_tamper(a[3:], cwd)) for a in args)
     if prog in ("find",) and any(a in ("-delete", "-exec", "-execdir") for a in args):
         return any(protected_state(a, cwd) or guard_tamper(a, cwd, whole=True) for a in args)
-    if prog == "git" and args[:1] in (["rm"], ["mv"], ["clean"], ["checkout"], ["restore"]):
-        return any(protected_state(a, cwd) or guard_tamper(a, cwd) for a in args)
+    if prog == "git":
+        # skip git's own options first: 'git -C . checkout -- .flow/proof.json', 'git -c x=y restore ...'
+        n = 0
+        while n < len(args) and args[n].startswith("-"):
+            n += 2 if args[n] in GIT_VALUE_OPTS else 1
+        if args[n : n + 1] in (["rm"], ["mv"], ["clean"], ["checkout"], ["restore"]):
+            return any(protected_state(a, cwd) or guard_tamper(a, cwd) for a in args[n:])
     return False
 
 

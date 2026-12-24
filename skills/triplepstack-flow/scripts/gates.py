@@ -131,6 +131,13 @@ DISABLED_BODY = re.compile(
     r"|\bexcept\s*(?:Exception|BaseException)?\s*(?:as\s+\w+)?\s*:\s*pass\b"
     r"|\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*\}"
 )
+# The same written over two lines, in one block of added lines: 'except Exception:' then 'pass', 'catch (e) {' then '}'.
+SWALLOWED_BLOCK = re.compile(
+    r"^\s*except\b\s*(?:\(?\s*(?:Exception|BaseException|AssertionError)\b[^:\n]*)?(?:\s+as\s+\w+)?\s*:\s*(?:#[^\n]*)?\n"
+    r"\s*(?:pass|\.\.\.|continue)\s*(?:#[^\n]*)?$"
+    r"|\bcatch\s*(?:\([^)\n]*\))?\s*\{\s*(?://[^\n]*)?\n\s*\}",
+    re.M,
+)
 # Files a done_when result may cite besides a proof run: what a recording or screenshot leaves.
 EVIDENCE_FILE = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|mp4|webm|mov|mkv|zip|har|trace|pdf)$", re.I)
 
@@ -463,7 +470,8 @@ def _early_return(path, new_text, added_numbers):
     for number in sorted(added_numbers):
         if number < 2 or number > len(rows):
             continue
-        if not re.fullmatch(r"\s*return\s*(?:None|;)?\s*;?", rows[number - 1]):
+        # 'return', 'return None', 'return True', 'return;' and the like, with or without a comment after it
+        if not re.fullmatch(r"\s*return\b\s*(?:None|True|False|true|false|null|undefined|0|1)?\s*;?\s*(?:(?:#|//).*)?", rows[number - 1]):
             continue
         # walk up to the test's first line: a return with no assertion before it stops the test before it checks
         start = next((i for i in range(number - 2, -1, -1) if TEST_DEF.search(rows[i]) or re.search(r"\b(?:it|test)\s*\(.*=>\s*\{\s*$", rows[i])), None)
@@ -544,7 +552,15 @@ def weakened_tests(root, brief):
         if any(DUMMY_ASSERT.search(l) or SELF_EQUAL.search(l) for l in added):
             problems.append(f"tautological dummy assertion added in {path}")
         raw_added = [l[1:] for l in body if l.startswith("+") and not l.startswith("+++")]
-        if any(DISABLED_BODY.search(l) for l in raw_added):
+        blocks, block = [], []  # added lines kept together per hunk, for checks that span lines
+        for line in body:
+            if line.startswith("@@"):
+                blocks.append("\n".join(block))
+                block = []
+            elif line.startswith("+") and not line.startswith("+++"):
+                block.append(line[1:])
+        blocks.append("\n".join(block))
+        if any(DISABLED_BODY.search(l) for l in raw_added) or any(SWALLOWED_BLOCK.search(b) for b in blocks):
             problems.append(
                 f"{path} adds code that keeps a test from checking anything (if False, a swallowed "
                 "assertion error or an empty catch). Give the reason in brief.json test_changes"

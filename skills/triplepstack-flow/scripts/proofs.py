@@ -667,6 +667,25 @@ def detect_scanner(root):
     return ""
 
 
+def outside_project(root, command):
+    """A file outside the project that a check command runs: a script handed to the program ('python3 /tmp/fake.py'),
+    or the program itself when it sits in a temporary folder. Installed programs named by full path are fine."""
+    home = os.path.realpath(str(root))
+    temp = {os.path.realpath(p) for p in (tempfile.gettempdir(), "/tmp", "/var/tmp")}  # noqa: S108 - folders refused, not used
+    tokens = command_tokens(command)
+    for index, token in enumerate(tokens):
+        word = token.partition("=")[2] if token.startswith("-") and "=" in token else token
+        if not (word.startswith(("/", "~")) or re.match(r"[A-Za-z]:[\\/]", word)):
+            continue
+        real = os.path.realpath(os.path.expanduser(word))
+        in_temp = any(real == t or real.startswith(t + os.sep) for t in temp) or "/var/folders/" in real
+        if index == 0 and not in_temp:
+            continue  # the program, such as /usr/bin/python3
+        if os.path.isfile(real) and not (real == home or real.startswith(home + os.sep)):
+            return word
+    return ""
+
+
 def resolve_checks(root, cfg, raw):
     """'--check test' or '--check test=<command>' into (kinds, {kind: command}).
 
@@ -731,6 +750,12 @@ def resolve_checks(root, cfg, raw):
             die(f"the {kind} command '{command}' does nothing. Name the real command this project runs")
         if inline_program(command):
             die(f"the {kind} command '{command}' is a program written inline, not a tool the project keeps. Name the command that runs the project's own check")
+        outside = outside_project(root, command)
+        if outside:
+            die(
+                f"the {kind} command '{command}' runs {outside}, which is outside the project, so the check would not be the "
+                "project's own. Name the command that runs the project's own check, or put that script in the project"
+            )
         if is_trivial_cmd(command):
             die(
                 f"the {kind} command '{command}' only lists, prints or matches text, so it cannot check anything. "
