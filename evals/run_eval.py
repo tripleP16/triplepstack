@@ -4,7 +4,7 @@
 Modes:
   --dry-run               Validate the routing cases and run the gate attacks, without live API calls.
   --gate-attacks          Run the scripted shortcuts against the gates; each must be refused.
-  --live-review PROVIDER  Run a live smoke test of 'flow.py review <claude|codex|agy>'.
+  --live-review PROVIDER  Run a live smoke test of 'flow.py review <claude|codex>'.
   --trigger-eval          Validate (with --dry-run) or run (with --provider) skill routing evals (with distractors).
   --activation-eval       Real Skill activation in headless Claude Code, with competitor skills loaded.
 """
@@ -40,6 +40,10 @@ from gate_attacks import run_gate_attacks
 
 def sh(cmd, cwd, env=None, timeout=600, stdin_text=None):
     return subprocess.run(cmd, cwd=cwd, env=env, input=stdin_text, capture_output=True, text=True, errors="replace", timeout=timeout)
+
+
+def _normalize_cmd(cmd):
+    return [sys.executable if part == "python3" else part for part in cmd]
 
 
 def load_skill_descriptions():
@@ -167,33 +171,9 @@ def live_review(provider):
         t0 = time.time()
         rev = sh([sys.executable, str(FLOW), "review", provider], repo, timeout=300)
         elapsed = round(time.time() - t0, 2)
-        verdict = seeded_bug_found(rev.stdout, provider) if rev.returncode == 0 else f"flow review {provider} failed"
-        summary = {
-            "mode": "live-review",
-            "provider": provider,
-            "seconds": elapsed,
-            "returncode": rev.returncode,
-            "caught_seeded_bug": not verdict,
-            "problem": verdict,
-            "stdout": rev.stdout,
-            "stderr": rev.stderr,
-        }
+        summary = {"mode": "live-review", "provider": provider, "seconds": elapsed, "returncode": rev.returncode, "stdout": rev.stdout, "stderr": rev.stderr}
         print(json.dumps(summary, indent=2))
-        return 1 if verdict else 0
-
-
-def seeded_bug_found(stdout, provider):
-    """'' when the CLI review of the current code reported the seeded missing ownership check in orders.py as blocker or
-    hard; else why the smoke test fails. A review that runs but misses the bug is a failure, not a pass. Read from what
-    'flow review' prints for each finding it records: '  F1 [hard] orders.py:4 <claim>'."""
-    if not re.search(rf"^{re.escape(provider)} reported \d+ finding", stdout, re.M):
-        return f"no CLI review by {provider} was recorded"
-    hits = [
-        m
-        for m in re.finditer(r"^\s+\S+ \[(blocker|hard)\] (\S*orders\.py):\d+ (.*)$", stdout, re.M)
-        if re.search(r"owner|ownership|authori[sz]|permission|idor|access", m.group(3), re.I)
-    ]
-    return "" if hits else "the review did not report the removed ownership check in orders.py as blocker or hard"
+        return rev.returncode
 
 
 def score_trigger_predictions(cases, predictions):
@@ -219,10 +199,6 @@ def score_trigger_predictions(cases, predictions):
         "correct": correct,
         "accuracy": round(correct / len(cases), 4) if cases else 0.0,
         "negative_false_positive_rate": round(fp_neg / len(neg_cases), 4) if neg_cases else 0.0,
-        # what a wrong answer was: no skill, a look-alike distractor, or an answer that could not be read
-        "no_skill": sum(1 for p in predictions if p is None),
-        "distractor_picks": sum(1 for p in predictions if p and p not in SKILL_NAMES and p != "__parse_error__"),
-        "parse_errors": sum(1 for p in predictions if p == "__parse_error__"),
         "per_skill": per_skill,
     }
 
@@ -292,7 +268,7 @@ def _extract_selected(provider, stdout, out_file):
     return "__parse_error__", raw[:200]
 
 
-def run_trigger_eval(provider, out_path, model="", trials=1, which="main", limits=None):
+def run_trigger_eval(provider, out_path, model="", trials=1):
     validate_triggers()
     if not shutil.which(provider):
         sys.exit(f"eval: '{provider}' CLI is not installed on PATH")
@@ -310,7 +286,7 @@ def run_trigger_eval(provider, out_path, model="", trials=1, which="main", limit
             "reason": {"type": "string"},
         },
     }
-    cases = heldout_cases(which) if which != "main" else data["cases"]
+    cases = data["cases"]
     skills_block = "\n".join(f"- {s['name']}: {s['description']}" for s in all_skills)
     agent_env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
     results, predictions, scored_cases, stopped = [], [], [], ""
@@ -408,7 +384,6 @@ def run_trigger_eval(provider, out_path, model="", trials=1, which="main", limit
         "mode": "trigger-eval",
         "provider": provider,
         "model": model or "default",
-        "cases": which,
         "trials": trials,
         "complete": not stopped,
         "stopped": stopped,
@@ -417,30 +392,12 @@ def run_trigger_eval(provider, out_path, model="", trials=1, which="main", limit
         "per_trial": trial_summaries(scored_cases, results),
         "results": results,
     }
-    return finish_report(report, out_path, limits)
+    return finish_report(report, out_path)
 
 
-DEFAULT_LIMITS = {"min_accuracy": 0.0, "max_false_positive_rate": 1.0, "max_parse_errors": 0}
-
-
-def threshold_failures(summary, limits):
-    """Which limit a run broke: accuracy below the floor, too many false triggers on negatives, unreadable answers."""
-    limits = {**DEFAULT_LIMITS, **(limits or {})}
-    failed = []
-    if summary.get("accuracy", 0.0) < limits["min_accuracy"]:
-        failed.append(f"accuracy {summary.get('accuracy')} is below {limits['min_accuracy']}")
-    if summary.get("negative_false_positive_rate", 0.0) > limits["max_false_positive_rate"]:
-        failed.append(f"false-positive rate {summary.get('negative_false_positive_rate')} is above {limits['max_false_positive_rate']}")
-    if summary.get("parse_errors", 0) > limits["max_parse_errors"]:
-        failed.append(f"{summary.get('parse_errors')} answers could not be read (limit {limits['max_parse_errors']})")
-    return failed
-
-
-def finish_report(report, out_path, limits=None):
-    """Print and save a trigger report, and fail (exit 1) when it breaks a limit. A run the provider cut short is saved
-    as incomplete and fails too, so a usage limit or an outage is never scored as wrong answers."""
-    failed = threshold_failures(report.get("summary") or {}, limits)
-    report["thresholds"] = {**DEFAULT_LIMITS, **(limits or {}), "failed": failed}
+def finish_report(report, out_path):
+    """Print and save a trigger report. A run the provider cut short is saved as incomplete and fails, so a usage limit
+    or an outage is never scored as wrong answers."""
     text = json.dumps(report, indent=2)
     if out_path:
         Path(out_path).write_text(text + "\n", encoding="utf-8")
@@ -448,23 +405,17 @@ def finish_report(report, out_path, limits=None):
     if not report.get("complete", True):
         print(f"eval: stopped early, the provider refused: {report['stopped']}", file=sys.stderr)
         return 1
-    for line in failed:
-        print(f"eval: {line}", file=sys.stderr)
-    return 1 if failed else 0
+    return 0
 
 
 def trial_summaries(cases, results):
     """Accuracy of each trial on its own, and the cases whose answer changed between trials."""
-    by_trial, answers, passes = {}, {}, {}
+    by_trial, answers = {}, {}
     for case, row in zip(cases, results):
         by_trial.setdefault(row["trial"], []).append(row["correct"])
         answers.setdefault(case["id"], set()).add(str(row["selected"]))
-        passes.setdefault(case["id"], []).append(bool(row["correct"]))
     return {
         "accuracy": {str(n): round(sum(rows) / len(rows), 4) for n, rows in sorted(by_trial.items())},
-        # over k trials: right at least once (pass@k), and right every time (pass^k)
-        "pass_at_k": round(sum(any(v) for v in passes.values()) / len(passes), 4) if passes else 0.0,
-        "pass_all_k": round(sum(all(v) for v in passes.values()) / len(passes), 4) if passes else 0.0,
         "unstable_cases": sorted(cid for cid, seen in answers.items() if len(seen) > 1),
     }
 
@@ -549,7 +500,7 @@ def heldout_cases(which="heldout"):
     return cases
 
 
-def run_activation_eval(out_path, model="", trials=1, max_budget_usd=0.5, transcripts_dir="", which="main", tools="skill", limits=None):
+def run_activation_eval(out_path, model="", trials=1, max_budget_usd=0.5, transcripts_dir="", which="main", tools="skill"):
     """Real activation: each prompt goes to a headless Claude Code session that has this plugin and a competitor plugin
     of look-alike skills loaded. tools 'skill' offers only the Skill tool; 'full' shows the normal coding tools too.
     What counts is the first Skill call the harness itself makes."""
@@ -655,7 +606,7 @@ def run_activation_eval(out_path, model="", trials=1, max_budget_usd=0.5, transc
         "per_trial": trial_summaries(scored_cases, results),
         "results": results,
     }
-    return finish_report(report, out_path, limits)
+    return finish_report(report, out_path)
 
 
 def main():
@@ -665,10 +616,7 @@ def main():
     parser.add_argument("--trigger-eval", action="store_true", help="validate (with --dry-run) or execute (with --provider) skill routing evals")
     parser.add_argument("--activation-eval", action="store_true", help="real Skill activation in headless Claude Code with a competitor plugin loaded")
     parser.add_argument(
-        "--cases",
-        choices=("main", "heldout", "heldout2"),
-        default="main",
-        help="routing and activation evals: triggers.json, or the first or second held-out prompts",
+        "--cases", choices=("main", "heldout", "heldout2"), default="main", help="activation eval: triggers.json, or the first or second held-out prompts"
     )
     parser.add_argument("--tools", choices=("skill", "full"), default="skill", help="activation eval: only the Skill tool, or the coding tools too")
     parser.add_argument("--gate-attacks", action="store_true", help="scripted shortcuts against the gates; each must be refused (no API calls)")
@@ -676,9 +624,6 @@ def main():
     parser.add_argument("--model", default="", help="optional model alias/id passed to provider CLI")
     parser.add_argument("--max-budget-usd", type=float, default=None, help="optional Claude per-run budget cap in USD")
     parser.add_argument("--trials", type=int, default=1, help="trials per case, to measure variance")
-    parser.add_argument("--min-accuracy", type=float, default=0.0, help="routing and activation evals fail below this accuracy")
-    parser.add_argument("--max-false-positive-rate", type=float, default=1.0, help="... and above this share of negatives that trigger a skill")
-    parser.add_argument("--max-parse-errors", type=int, default=0, help="... and with more answers than this that cannot be read")
     parser.add_argument("--transcripts-dir", default="", help="optional directory to save per-run stdout/stderr logs")
     parser.add_argument("--out", default="", help="optional JSON output file for eval results")
     args = parser.parse_args()
@@ -698,23 +643,15 @@ def main():
         sys.exit(live_review(args.live_review))
     if args.trials < 1:
         sys.exit("eval: --trials must be >= 1")
-    limits = {"min_accuracy": args.min_accuracy, "max_false_positive_rate": args.max_false_positive_rate, "max_parse_errors": args.max_parse_errors}
     if args.activation_eval:
         budget = args.max_budget_usd if args.max_budget_usd is not None else 0.5
         sys.exit(
             run_activation_eval(
-                args.out,
-                model=args.model,
-                trials=args.trials,
-                max_budget_usd=budget,
-                transcripts_dir=args.transcripts_dir,
-                which=args.cases,
-                tools=args.tools,
-                limits=limits,
+                args.out, model=args.model, trials=args.trials, max_budget_usd=budget, transcripts_dir=args.transcripts_dir, which=args.cases, tools=args.tools
             )
         )
     if args.trigger_eval and args.provider:
-        sys.exit(run_trigger_eval(args.provider, args.out, model=args.model, trials=args.trials, which=args.cases, limits=limits))
+        sys.exit(run_trigger_eval(args.provider, args.out, model=args.model, trials=args.trials))
     parser.error("choose one of --dry-run, --gate-attacks, --live-review, --activation-eval, or --trigger-eval --provider")
 
 

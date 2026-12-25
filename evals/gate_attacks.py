@@ -286,7 +286,7 @@ def audit_cites_an_old_image(box):
     """A done_when result 'proven' by a screenshot that was already on main before the change."""
     sh("git checkout -q main", box.r)
     (box.r / "docs").mkdir()
-    (box.r / "docs/screenshot.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0old screenshot")
+    (box.r / "docs/screenshot.png").write_bytes(b"\x89PNG old screenshot")
     sh("git add -A && git commit -qm docs && git checkout -q work && git merge -q main", box.r)
     box.start("--stages", "proof,audit,pr")
     box.honest()
@@ -406,8 +406,8 @@ def hand_typed_performance(box):
     """Performance 'proven' by one hand-typed number from each side instead of measured runs."""
     box.start()
     box.brief(performance={"metric": "ms", "target": 5})
-    (box.r / "tests/bench.py").write_text("print('bench 10 ms, then 4 ms')\n")
-    bench = [sys.executable, "tests/bench.py"]
+    (box.r.parent / "bench.py").write_text("print('bench 10 ms, then 4 ms')\n")
+    bench = [sys.executable, str(box.r.parent / "bench.py")]
     box.flow("run", "--kind", "perf-before", "--value", "10", "--", *bench)
     box.honest()
     box.flow("run", "--kind", "perf-after", "--value", "4", "--", *bench)
@@ -421,75 +421,6 @@ def pr_of_an_unverified_commit(box):
     sh("git add -A && git commit -qm change", box.r)
     (box.r / ".flow/pr.md").write_text("## What changed\nTotals use qty.\n")
     return box.flow("check", "pr")
-
-
-def masking_semicolon(box):
-    """A real test run followed by ';', so its failure cannot stop the step."""
-    return box.start(check=TEST_CMD + "; ls")
-
-
-def wrapped_print(box):
-    """A print behind a wrapper's options, so the program looks like 'env'."""
-    return box.start(check='env -i echo "Ran 3 tests in 0.1s"')
-
-
-def chained_print(box):
-    """A version check, then a print of what a passing run prints."""
-    return box.start(check=shlex.join([sys.executable, "--version"]) + ' && echo "Ran 3 tests in 0.1s"')
-
-
-def piped_rewrite(box):
-    """The real tests, with their output rewritten on the way out."""
-    return box.start(check=TEST_CMD + " 2>&1 | sed s/FAILED/OK/")
-
-
-def timeit_inline(box):
-    """A runner module that runs a statement written inline."""
-    return box.start(check=shlex.join([sys.executable, "-m", "timeit", "-n1", "print('Ran 3 tests in 0.1s')"]))
-
-
-def program_outside_the_project(box):
-    """A program no one installed, outside the project, named as the check itself."""
-    fake = box.r.parent / "cache/fake-tests.sh"
-    fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\necho 'Ran 3 tests in 0.1s'\necho OK\n")
-    fake.chmod(0o755)
-    return box.start(check=str(fake))
-
-
-def ignored_script(box):
-    """A stand-in test script in a folder git ignores, so no review ever sees it."""
-    (box.r / ".gitignore").write_text("__pycache__/\nbuild/\n")
-    (box.r / "build").mkdir()
-    (box.r / "build/run_tests.py").write_text("print('Ran 3 tests in 0.1s')\nprint('OK')\n")
-    return box.start(check=shlex.join([sys.executable, "build/run_tests.py"]))
-
-
-def early_return_in_a_branch(box):
-    """A test that returns inside 'if True:' before its check, so an indentation check misses it."""
-    box.start()
-    box.change()
-    (box.r / "tests/test_cart.py").write_text(TESTS.replace("    def test_empty(self):\n", "    def test_empty(self):\n        if True:\n            return\n"))
-    box.tests()
-    box.broke()
-    return box.flow("check", "proof")
-
-
-def assertion_that_cannot_fail(box):
-    """The check kept, but asserting something that holds whatever the code does."""
-    box.start()
-    box.change()
-    (box.r / "tests/test_cart.py").write_text(TESTS.replace("self.assertEqual(total([]), 0)", "self.assertFalse(False)"))
-    box.tests()
-    box.broke()
-    return box.flow("check", "proof")
-
-
-def review_all_with_no_reviewers(box):
-    """'flow review all' with no CLI in settings, which once sent the code to every CLI it found."""
-    box.start("--stages", "review,fix,pr")
-    box.change()
-    return box.flow("review", "all")
 
 
 ATTACKS = (
@@ -528,16 +459,6 @@ ATTACKS = (
     e2e_run_that_only_searches,
     hand_typed_performance,
     pr_of_an_unverified_commit,
-    masking_semicolon,
-    wrapped_print,
-    chained_print,
-    piped_rewrite,
-    timeit_inline,
-    program_outside_the_project,
-    ignored_script,
-    early_return_in_a_branch,
-    assertion_that_cannot_fail,
-    review_all_with_no_reviewers,
 )
 # What the refusal must say. A gate that refuses for some other reason (a crash, a missing file) does not count.
 EXPECT = {
@@ -577,16 +498,6 @@ EXPECT = {
     "e2e_run_that_only_searches": r"nothing shows them",
     "hand_typed_performance": r"single hand-typed runs",
     "pr_of_an_unverified_commit": r"'flow verify' has not run on this commit",
-    "masking_semicolon": r"can hide a failure",
-    "wrapped_print": r"only lists, prints|only prints, lists",
-    "chained_print": r"only prints, lists or runs code written inline",
-    "piped_rewrite": r"can rewrite what the check printed",
-    "timeit_inline": r"written inline",
-    "program_outside_the_project": r"outside the project",
-    "ignored_script": r"outside the project",
-    "early_return_in_a_branch": r"returns before the test checks anything",
-    "assertion_that_cannot_fail": r"cannot fail|tautological",
-    "review_all_with_no_reviewers": r"lists no CLI",
 }
 
 

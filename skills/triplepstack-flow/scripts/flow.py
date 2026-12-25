@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keeps the skill's folder clean
 
-from gates import GATES, cmd_check, is_noop_cmd, planned_tasks, weakened_tests
+from gates import GATES, cmd_check, is_noop_cmd, weakened_tests
 from git_ops import (
     DEFAULTS,
     MODES,
@@ -292,6 +292,8 @@ def cmd_worktree(args):
             listing = git("worktree", "list", "--porcelain", cwd=root, check=False)
             held = re.search(rf"^worktree (.+)\n(?:.+\n)*?branch refs/heads/{re.escape(branch)}$", listing, re.M)
             path = Path(held.group(1)) if held else None
+            if _task_scope(root, args.task or args.name) is None:
+                die(f"no task '{args.task or args.name}' in .flow/plan.json, so the merge cannot be bounded to its files")
         else:
             path, branch = _worktree_paths(root, args.name)
             if not git("rev-parse", "--verify", "--quiet", branch, cwd=root, check=False):
@@ -299,11 +301,6 @@ def cmd_worktree(args):
         if path is not None and path.is_dir() and git("status", "--porcelain", cwd=path, check=False):
             die(f"worktree {path} has uncommitted changes; commit them inside the worktree before merging")
         scope = _task_scope(root, args.task or args.name)
-        if scope is None and not args.allow_outside:
-            die(
-                f"no task '{args.task or args.name}' in the approved plan, so the merge cannot be bounded to its files: "
-                "name the task with --task, or merge with --allow-outside after the user agrees"
-            )
         if scope is not None:
             fork = git("merge-base", "HEAD", branch, cwd=root)
             touched = [p for p in git("diff", "--name-only", fork, branch, cwd=root).splitlines() if p]
@@ -341,15 +338,16 @@ def cmd_worktree(args):
 
 
 def _task_scope(root, task_id):
-    """The files the approved plan gives a task (the copy locked when the plan gate passed, else plan.json), or None
-    when there is no plan or no task of that id. A flow that chose the plan stage takes only the locked copy:
-    plan.json alone can still be edited by whoever wants a wider scope."""
-    try:
-        if "plan" in chosen_stages(load(root, "brief.json", {})) and not (load_kept_baseline(root).get("plan_lock") or {}).get("tasks"):
-            return None
-        return planned_tasks(root).get(str(task_id))
-    except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
+    """The files plan.json gives a task, or None when there is no plan or no task of that id."""
+    path = root / ".flow/plan.json"
+    if not path.is_file():
         return None
+    try:
+        tasks = json.loads(path.read_text(encoding="utf-8")).get("tasks", [])
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    task = next((t for t in tasks if isinstance(t, dict) and str(t.get("id")) == str(task_id)), None)
+    return [str(f) for f in task.get("files", [])] if task else None
 
 
 def _scrub(text):
@@ -785,7 +783,7 @@ def main():
     hooks.add_argument("--uninstall", action="store_true", help="remove triplepstack guard hook entries")
     hooks.set_defaults(run=cmd_install_hooks)
     agents_cmd = commands.add_parser("install-agents", help="install or remove the 4 bundled triplepstack subagent definitions")
-    agents_cmd.add_argument("--target", choices=("claude", "antigravity", "codex", "all"), default="all")
+    agents_cmd.add_argument("--target", choices=("claude", "antigravity", "codex", "all"), default="claude")
     agents_cmd.add_argument("--scope", choices=("project", "user"), default="project")
     agents_cmd.add_argument("--dry-run", action="store_true", help="preview subagent installs without writing files")
     agents_cmd.add_argument("--uninstall", action="store_true", help="remove triplepstack subagent files")
@@ -824,9 +822,7 @@ def main():
     start.add_argument("--restart", action="store_true", help="set an unfinished flow on this branch aside. Only with the user's yes")
     start.set_defaults(run=cmd_start)
     run = commands.add_parser("run", help="run a command and record the real result")
-    run.add_argument(
-        "--kind", required=True, help="lint, types, test, build, security, e2e, migration, perf-before, perf-after, mutation (a bug repro: flow repro)"
-    )
+    run.add_argument("--kind", required=True, help="lint, types, test, build, security, e2e, perf-before, perf-after, mutation (a bug repro: flow repro)")
     run.add_argument("--value", type=float, help="measured number for a perf run")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--tail", type=int, default=30, help="lines of output to show")
@@ -852,12 +848,6 @@ def main():
     verify.add_argument("--timeout", type=int, default=1800)
     verify.add_argument("--tail", type=int, default=30, help="lines of output to show for a failed check")
     verify.add_argument("--json", default="", metavar="FILE", help="also write the result as JSON to FILE, for CI to keep or read")
-    verify.add_argument(
-        "--settings-from",
-        default="",
-        metavar="REF",
-        help="take the checks from .triplepstack/settings.json at this commit (the base branch in CI), not the one under review",
-    )
     verify.set_defaults(run=cmd_verify)
     mutate = commands.add_parser("mutate", help="break the changed lines one at a time and check the locked tests catch each break")
     mutate.add_argument("--max", type=int, default=0, help="most breaks to try (default: the 'mutants' setting)")

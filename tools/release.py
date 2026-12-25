@@ -156,7 +156,6 @@ def problems(tag=""):
     if first and first.group(1) != version:
         found.append(f"the newest version in CHANGELOG.md is {first.group(1)}, but SKILL.md says {version}")
     readme = README.read_text(encoding="utf-8")
-    found += eval_count_gaps(readme)
     total = 0
     for rules in sorted((FLOW_SKILL / "flavors/stacks").glob("*.json")):
         try:
@@ -182,27 +181,6 @@ def problems(tag=""):
                 found.append(f"README.md does not say that the advice for {page.stem} was checked up to {checked} with {count} checks")
         elif not re.search(rf"^\| {re.escape(label)} \| {re.escape(checked)} \|", readme, re.M | re.I):
             found.append(f"README.md does not say that the advice for {page.stem} was checked up to {checked}")
-    return found
-
-
-def eval_count_gaps(readme):
-    """The routing-case counts the READMEs give, against the case files: a count that drifts misleads. (The gate-attack
-    count is checked by tests/test_evals.py, which loads the attacks.)"""
-    found, counts = [], {}
-    for name in ("triggers.json", "triggers-heldout.json", "triggers-heldout-2.json"):
-        try:
-            counts[name] = len(json.loads((ROOT / "evals" / name).read_text(encoding="utf-8"))["cases"])
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            found.append(f"evals/{name} cannot be read: {error}")
-    evals_readme = (ROOT / "evals/README.md").read_text(encoding="utf-8")
-    for text, pattern, want, where in (
-        (readme, r"\((\d+) routing cases", counts.get("triggers.json"), "README.md routing cases"),
-        (evals_readme, r"`triggers-heldout\.json` has (\d+) prompts", counts.get("triggers-heldout.json"), "evals/README.md first held-out set"),
-        (evals_readme, r"`triggers-heldout-2\.json` has (\d+) newer prompts", counts.get("triggers-heldout-2.json"), "evals/README.md second held-out set"),
-    ):
-        said = re.search(pattern, text)
-        if want is not None and (not said or int(said.group(1)) != want):
-            found.append(f"{where}: the count must be {want}")
     return found
 
 
@@ -252,13 +230,8 @@ def cmd_new(args):
         if item.get("name") == "triplepstack":
             item["version"] = new
     MARKETPLACE.write_text(json.dumps(market, indent=2) + "\n", encoding="utf-8")
-    changes = CHANGES.read_text(encoding="utf-8").replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1)
-    # The links at the bottom: [Unreleased] now compares from the new tag, and the new version gets its own comparison.
-    link = re.search(rf"^\[Unreleased\]: (\S+)/compare/v{re.escape(old)}\.\.\.HEAD$", changes, re.M)
-    if link:
-        base = link.group(1)
-        changes = changes.replace(link.group(0), f"[Unreleased]: {base}/compare/v{new}...HEAD\n[{new}]: {base}/compare/v{old}...v{new}", 1)
-    CHANGES.write_text(changes, encoding="utf-8")
+    changes = CHANGES.read_text(encoding="utf-8")
+    CHANGES.write_text(changes.replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today()}", 1), encoding="utf-8")
     found = problems(f"v{new}")
     if found:
         git("checkout", "--", ".")

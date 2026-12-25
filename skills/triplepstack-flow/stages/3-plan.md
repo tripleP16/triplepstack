@@ -15,4 +15,4 @@ Split the work so that each part can be built, checked and reviewed alone.
 }]}
 ```
 
-Run `flow check plan`. When it passes, flow keeps the done_when results, threats and each task's files as they are now: later edits can add results, but a task's files stay as approved. Then show the user, in 20 lines or fewer: the tasks, the PRs, every assumption, the threats, and what is out of scope. **Stop and wait**, unless the settings removed this stop. A yes covers a work branch and local commits, nothing more.
+Run `flow check plan`. Then show the user, in 20 lines or fewer: the tasks, the PRs, every assumption, the threats, and what is out of scope. **Stop and wait**, unless the settings removed this stop. A yes covers a work branch and local commits, nothing more.

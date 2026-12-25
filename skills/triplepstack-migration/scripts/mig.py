@@ -105,9 +105,7 @@ CODE = set(
         "prisma",
     ]
 )
-TEST_FILE = re.compile(
-    r"(^|/)(tests?|__tests__|specs?|e2e|integration_test|fixtures)/|[._-](tests?|spec)\.|(^|/)tests?(_[^/]+)?\.[^/]+$|(^|/)test_[^/]+$|_test\.", re.I
-)
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|fixtures)/|[._-](test|spec)\.|(^|/)test_[^/]+$|_test\.")
 NOT_OURS = re.compile(r"(^|/)(node_modules|vendor|bower_components|\.git|\.migration|\.venv|venv|__pycache__)/|\.min\.(js|css)$")
 BUILT = re.compile(r"(^|/)(dist|build|target|out)/")
 NOT_CODE = set(
@@ -146,18 +144,8 @@ NOT_CODE = set(
         "editorconfig",
     ]
 )
-# A secret in a code quote: a key assigned in code ('password' => '...', token || '...'), then the token shapes
-# triplepstack-flow's git_ops.SECRET_TEXT knows (tests/test_flow.py keeps the two lists of shapes in step).
 SECRET = re.compile(
-    r"(?i)(?:pass(?:word|wd)?|secret|token|api_?key|private_?key)\w*['\"]?\)?\s*(?:=>|[:=,]|\|\||\?\?|\?:|\bor\b)\s*['\"][^'\"\s]{6,}"
-    r"|-----BEGIN|://[^/\s:]+:[^@\s]+@"
-    r"|\bAKIA[0-9A-Z]{12,}|\b(?:sk|pk|rk)_(?:live_\w+|test_[0-9A-Za-z]{8,})"
-    r"|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bglpat-[A-Za-z0-9_-]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}"
-    r"|\bsk-(?:ant|proj|live)?-?[A-Za-z0-9_-]{20,}|\bAIza[0-9A-Za-z_-]{30,}|\bya29\.[0-9A-Za-z_-]{20,}"
-    r"|\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{16,}"
-    r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
-    r"|\bASIA[0-9A-Z]{12,}|\bwhsec_[A-Za-z0-9+/=]{16,}|\blin_(?:api|oauth)_[A-Za-z0-9]{20,}|\bATATT[A-Za-z0-9_=-]{20,}"
-    r"|\bnpm_[A-Za-z0-9]{30,}|\bpypi-[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9]{30,}"
+    r"(?i)(?:pass(?:word|wd)?|secret|token|api_?key|private_?key)\w*['\"]?\)?\s*(?:=>|[:=,]|\|\||\?\?|\?:|\bor\b)\s*['\"][^'\"\s]{6,}|AKIA[0-9A-Z]{12,}|\b(?:sk|pk|rk)_live_\w+|-----BEGIN|://[^/\s:]+:[^@\s]+@"
 )
 
 

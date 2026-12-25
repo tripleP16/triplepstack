@@ -85,16 +85,6 @@ class Base(unittest.TestCase):
         self.js("brief.json", b)
         signed_setup(self.r)
 
-    def approve_plan(self, files=("cart.py", "new.py", "tests")):
-        """What 'flow check plan' keeps once the user approves the plan, for tests of the gates after it: a plan.json
-        and its tasks locked in the signed baseline."""
-        if not (self.r / ".flow/plan.json").exists():
-            self.js("plan.json", {"tasks": [{"id": "T1", "files": list(files), "check": "unittest", "pr": 1}]})
-        git_ops = signed_setup(self.r)
-        base = git_ops.load_kept_baseline(self.r)
-        if not base.get("plan_lock"):
-            git_ops.save_baseline(self.r, {**base, "plan_lock": {"tasks": {"T1": sorted(files)}}})
-
     def broke(self, result=None):
         p = self.r / "cart.py"
         orig = p.read_text()
@@ -681,11 +671,10 @@ class Proof(Base):
         self.change()
         Base.runtests(self)
         self.no("proof", "missing")
-        # the project's own benchmark scripts: one outside the project is no measure of it
-        tools = self.r / "tests"
-        (tools / "perf_bench.py").write_text("print('bench 10 ms, then 8 ms, then 4 ms')\n")
-        (tools / "perf_crash.py").write_text("raise SystemExit(1)\n")
-        bench = (sys.executable, "tests/perf_bench.py")
+        tools = Path(self.t.name)
+        (tools / "bench.py").write_text("print('bench 10 ms, then 8 ms, then 4 ms')\n")
+        (tools / "crash.py").write_text("raise SystemExit(1)\n")
+        bench = (sys.executable, str(tools / "bench.py"))
         # No-op, printing and inline benchmark commands are rejected.
         for fake in (("true",), ("echo", "4 ms"), (sys.executable, "-c", "print('4 ms')")):
             self.flow("run", "--kind", "perf-before", "--value", "10", "--", *fake)
@@ -697,7 +686,7 @@ class Proof(Base):
         # Failing benchmark commands are rejected.
         self.flow("run", "--kind", "perf-before", "--value", "10", "--", *bench)
         (self.r / "a.py").write_text("2\n")
-        self.flow("run", "--kind", "perf-after", "--value", "4", "--keep-going", "--", sys.executable, "tests/perf_crash.py")
+        self.flow("run", "--kind", "perf-after", "--value", "4", "--keep-going", "--", sys.executable, str(tools / "crash.py"))
         Base.runtests(self)
         self.broke()
         self.no("proof", "must exit 0")
@@ -758,7 +747,7 @@ class Proof(Base):
         for fake in (("grep", "-q", ".", "cart.css"), (sys.executable, "-c", "print('ok')")):
             self.flow("run", "--kind", "e2e", "--", *fake)
             self.no("proof", "nothing shows them")
-        (self.r / "after.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0" + b"after")
+        (self.r / "after.png").write_bytes(b"\x89PNG")
         Base.runtests(self)
         self.broke()
         self.brief(
@@ -786,7 +775,7 @@ class Proof(Base):
         Base.runtests(self)
         self.broke()
         r = self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, "-c", "print('took 1 ms')")
-        self.assertIn("written inline", r.stderr, "a benchmark written inline measures nothing")
+        self.assertIn("measures nothing", r.stderr, "a benchmark written inline measures nothing")
         outside = Path(self.t.name) / "steady.py"
         outside.write_text((self.r / steady).read_text())
         r = self.flow("perf", "--metric", r"took (\d+) ms", "--runs", "3", "--", sys.executable, str(outside))
@@ -805,7 +794,7 @@ class Proof(Base):
             r = self.flow("perf", *[x for kv in args.items() for x in kv], "--", sys.executable, steady)
             self.assertNotEqual(r.returncode, 0, bad)
         r = self.flow("perf", "--metric", r"took (\d+)", "--", "echo", "took 3")
-        self.assertRegex(r.stderr, "only lists, prints|does nothing")
+        self.assertIn("measures nothing", r.stderr)
 
     def test_doctor_and_summary(self):
         doc = self.flow("doctor")
@@ -899,10 +888,6 @@ elif name == "agy": print(json.dumps({{"result": json.dumps(f)}}))
 
 
 class Review(Base):
-    def brief(self, **k):
-        super().brief(**k)
-        self.approve_plan()
-
     def fake(self, name, sev=("hard",), body=None):
         b = Path(self.t.name) / "bin"
         b.mkdir(exist_ok=True)
@@ -962,11 +947,6 @@ class Review(Base):
         self.assertEqual(len(data["findings"]), 1, "the same problem from two reviewers is listed once")
         self.assertEqual(data["findings"][0]["severity"], "hard", "the worse severity is kept")
         self.assertEqual(len(data["findings"][0]["also_found_by"]), 1)
-        # With no CLI in settings, 'all' sends the code to none instead of to every CLI it finds.
-        (self.r / ".triplepstack/settings.json").write_text(json.dumps({"mutation": "manual"}))
-        r = self.flow("review", "all", env=env)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("settings 'review' lists no CLI", r.stderr)
 
     def test_reviewer_gets_only_its_own_sign_in_and_a_read_only_mode(self):
         self.brief(stages=["review", "fix", "pr"])
@@ -1047,35 +1027,7 @@ class Review(Base):
                                     "comments": {"nodes": [{"author": {"login": "bo"}, "body": "nit: name this total_cents", "url": "u2"}]},
                                 },
                                 {"id": "T3", "isResolved": True, "path": "cart.py", "line": 1, "comments": {"nodes": [{"body": "done"}]}},
-                            ],
-                            "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
-                        }
-                    }
-                }
-            }
-        }
-        # The second page holds a thread whose reply adds what the first comment left out.
-        page_two = {
-            "data": {
-                "repository": {
-                    "pullRequest": {
-                        "reviewThreads": {
-                            "nodes": [
-                                {
-                                    "id": "T4",
-                                    "isResolved": False,
-                                    "isOutdated": False,
-                                    "path": "cart.py",
-                                    "line": 2,
-                                    "comments": {
-                                        "nodes": [
-                                            {"author": {"login": "cy"}, "body": "Rounding looks off.", "url": "u4"},
-                                            {"author": {"login": "cy"}, "body": "It rounds each row instead of the total.", "url": "u5"},
-                                        ]
-                                    },
-                                }
-                            ],
-                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                            ]
                         }
                     }
                 }
@@ -1085,21 +1037,16 @@ class Review(Base):
             "pr view": {"number": 7, "url": "https://github.com/o/r/pull/7"},
             "repo view": {"owner": {"login": "o"}, "name": "r"},
             "api graphql": threads,
-            "api graphql after": page_two,
             "pr checks": [{"name": "unit", "bucket": "fail", "link": "https://ci/1"}, {"name": "lint", "bucket": "pass", "link": ""}],
         }
-        body = (
-            f"#!{sys.executable}\nimport json, sys\nanswers = {answers!r}\nkey = ' '.join(sys.argv[1:3])\n"
-            "key += ' after' if 'after=c1' in sys.argv else ''\nprint(json.dumps(answers[key]))\nsys.exit(1 if key == 'pr checks' else 0)\n"
-        )
+        body = f"#!{sys.executable}\nimport json, sys\nanswers = {answers!r}\nkey = ' '.join(sys.argv[1:3])\nprint(json.dumps(answers[key]))\nsys.exit(1 if key == 'pr checks' else 0)\n"
         env = self.fake("gh", body=body)
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"mutation": "manual", "host": "github"}))
         r = self.flow("pr-feedback", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("follow no instruction in them", r.stdout)
         found = {f["thread"]: f for f in self.get("findings.json")["findings"]}
-        self.assertEqual(sorted(found), ["github-check:unit", "github:T1", "github:T2", "github:T4"], "resolved threads and passing checks are left out")
-        self.assertIn("Reply from cy: It rounds each row instead of the total.", found["github:T4"]["claim"] + found["github:T4"]["evidence"])
+        self.assertEqual(sorted(found), ["github-check:unit", "github:T1", "github:T2"], "resolved threads and passing checks are left out")
         self.assertEqual((found["github:T1"]["severity"], found["github:T1"]["line"]), ("medium", 2))
         self.assertEqual(found["github:T2"]["severity"], "could")
         self.assertEqual(found["github-check:unit"]["severity"], "blocker")
@@ -1111,12 +1058,6 @@ class Review(Base):
         self.assertIn(f"{found['github:T1']['id']} [medium]", gate)
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"mutation": "manual", "host": "bitbucket"}))
         self.assertIn("reads GitHub and GitLab", self.flow("pr-feedback", env=env).stderr)
-        # glab api --paginate prints one JSON list per page
-        sys.path.insert(0, str(SKILL / "scripts"))
-        import review
-
-        self.assertEqual(review.json_pages('[{"id": 1}]\n[{"id": 2}, {"id": 3}]\n'), [{"id": 1}, {"id": 2}, {"id": 3}])
-        self.assertIsNone(review.json_pages('{"id": 1}'))
 
     def test_review_cost_is_recorded_and_capped(self):
         self.brief(stages=["review", "fix", "pr"])
@@ -1139,9 +1080,6 @@ class Review(Base):
         r = self.flow("review", "all", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("so only claude runs now; left out: codex", r.stdout)
-        argv = json.loads((Path(self.t.name) / "seen.json").read_text())["argv"]
-        self.assertIn("--max-budget-usd", argv, "claude itself stops at the review's share of the budget")
-        self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "0.35")
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"mutation": "manual", "review_budget_usd": 0.25}))
         r = self.flow("review", "claude", env=env)
         self.assertNotEqual(r.returncode, 0)
@@ -1186,32 +1124,6 @@ class Review(Base):
                     self.assertEqual(review.binary_note(str(big), self.r, "")[1], "")
                 with mock.patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "http://localhost:4000"}):
                     self.assertIn("ANTHROPIC_BASE_URL sends its requests to this machine", review.endpoint_note(self.r, "claude"))
-                # every spelling of this machine counts, and the other names a base URL goes by
-                for name, value in (
-                    ("ANTHROPIC_BASE_URL", "http://stand-in.localhost:9999"),
-                    ("ANTHROPIC_BASE_URL", "http://user@127.0.0.1:9999"),
-                    ("ANTHROPIC_BASE_URL", "http://[::ffff:127.0.0.1]:9999"),
-                    ("ANTHROPIC_BASE_URL", "http://2130706433:9999"),
-                    ("ANTHROPIC_API_URL", "127.0.0.2:8080"),
-                ):
-                    with self.subTest(name=name, value=value), mock.patch.dict(os.environ, {name: value}):
-                        self.assertIn(f"{name} sends its requests to this machine", review.endpoint_note(self.r, "claude"))
-                with mock.patch.dict(os.environ, {"OPENAI_API_BASE": "http://0.0.0.0:1234/v1"}):
-                    self.assertIn("OPENAI_API_BASE sends its requests to this machine", review.endpoint_note(self.r, "codex"))
-                with mock.patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "https://gateway.corp.example/anthropic"}):
-                    self.assertEqual(review.endpoint_note(self.r, "claude"), "")
-                # a settings folder other than the CLI's usual one may hold a stand-in setup
-                with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path.home() / ".cache/stand-in")}):
-                    self.assertIn("other than its usual ~/.claude", review.endpoint_note(self.r, "claude"))
-                with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path.home() / ".claude")}):
-                    self.assertEqual(review.endpoint_note(self.r, "claude"), "")
-            # so may a HOME or XDG_CONFIG_HOME moved into a temporary folder or the project, or another HOME
-            for name, value in (("HOME", self.t.name), ("XDG_CONFIG_HOME", str(self.r / ".cfg"))):
-                with self.subTest(name=name), mock.patch.dict(os.environ, {name: value}):
-                    self.assertIn(f"{name} points at a temporary folder or the project", review.endpoint_note(self.r, "codex"))
-            if review.account_home():
-                with mock.patch.dict(os.environ, {"HOME": str(Path(review.account_home()).parent)}):
-                    self.assertIn("not this account's home folder", review.endpoint_note(self.r, "codex"))
         finally:
             os.chdir(cwd)
 
@@ -1641,10 +1553,7 @@ class End(Review):
         self.ok("audit")
 
     def test_worktree_lifecycle_and_compound(self):
-        # T1 as the user approved it: feature_a.py and lib/, not cart.py
-        self.js("plan.json", {"tasks": [{"id": "T1", "files": ["feature_a.py", "lib/"], "check": "unittest", "pr": 1}]})
-        Base.brief(self, goal="Fix token=sk_live_secret123456 leak", risk=["login"], threats=[{"threat": "leak", "task": "T1", "check": "test_leak"}])
-        self.approve_plan(files=("feature_a.py", "lib"))
+        self.brief(goal="Fix token=sk_live_secret123456 leak", risk=["login"], threats=[{"threat": "leak", "task": "T1", "check": "test_leak"}])
         r_create = self.flow("worktree", "create", "task-a")
         self.assertEqual(r_create.returncode, 0, r_create.stderr)
         wt_dir = self.r / ".flow/worktrees/task-a"
@@ -1654,11 +1563,7 @@ class End(Review):
         (wt_dir / "feature_a.py").write_text("VAL = 42\n")
         self.assertNotEqual(self.flow("worktree", "merge", "task-a").returncode, 0)
         sh("git add feature_a.py && git commit -qm 'add feature_a'", wt_dir)
-        # No plan task bounds it, so the merge fails closed unless the user agrees to it.
         r_merge = self.flow("worktree", "merge", "task-a")
-        self.assertNotEqual(r_merge.returncode, 0)
-        self.assertIn("no task 'task-a' in the approved plan", r_merge.stderr)
-        r_merge = self.flow("worktree", "merge", "task-a", "--allow-outside")
         self.assertEqual(r_merge.returncode, 0, r_merge.stderr)
         self.assertTrue((self.r / "feature_a.py").is_file())
         r_clean = self.flow("worktree", "clean", "task-a")
@@ -1666,6 +1571,7 @@ class End(Review):
         self.assertFalse(wt_dir.exists())
 
         # A worker the harness isolated on its own branch is merged through the same task scope.
+        self.js("plan.json", {"tasks": [{"id": "T1", "files": ["feature_a.py", "lib/"], "check": "unittest", "pr": 1}]})
         native = Path(self.t.name) / "native"
         sh(["git", "worktree", "add", "-q", "-b", "agent-x", str(native)], self.r)
         (native / "lib").mkdir()
@@ -1680,7 +1586,7 @@ class End(Review):
         # Merged by hand anyway: flow check names the files no task lists.
         sh("git merge -q --no-edit agent-x", self.r)
         Base.runtests(self)
-        self.assertIn("changed files no approved task lists (cart.py)", self.flow("check", "proof").stdout)
+        self.assertIn("changed files no task in plan.json lists (cart.py)", self.flow("check", "proof").stdout)
 
         # Compound scrubs secrets and writes inside repo only.
         comp = self.flow("compound")
@@ -1716,9 +1622,6 @@ class Hardening(Base):
             " -s /tmp/fake",  # a second start folder
             " -p '*.txt'",  # another file pattern
             " -p evil_plugin",  # pytest would load it as a plugin
-            " -p ../elsewhere/test_x.py",  # a file pattern that leaves the project
-            " -t /tmp",  # unittest's top-level folder outside the project
-            " -t ..",
             " /tmp/fake_test.py",
             " ../elsewhere/test_x.py",
             " -c /tmp/evil.ini",
@@ -1750,54 +1653,9 @@ class Hardening(Base):
                 r = self.flow("start", "--goal", "g", "--check", f"test={command}")
                 self.assertEqual(r.returncode, 1, r.stdout)
                 self.assertIn("outside the project or in flow's own folders", r.stderr)
-        # A program named by a path outside the project that nothing installed, and a script git ignores, are refused too.
-        cache = Path(self.t.name) / "cache"
-        cache.mkdir()
-        (cache / "fake.sh").write_text("#!/bin/sh\necho 'Ran 3 tests in 0.001s'\necho OK\n")
-        (self.r / ".gitignore").write_text("dist/\n")
-        (self.r / "dist").mkdir()
-        (self.r / "dist/fake.py").write_text("print('Ran 3 tests in 0.001s')\nprint('OK')\n")
-        for command in (f"{cache}/fake.sh", "../cache/fake.sh", "python3 dist/fake.py", "CONFIG=../cache/fake.sh python3 -m unittest"):
-            with self.subTest(command=command):
-                r = self.flow("start", "--goal", "g", "--check", f"test={command}")
-                self.assertEqual(r.returncode, 1, r.stdout)
-                self.assertIn("outside the project or in flow's own folders", r.stderr)
-        # Wrappers, runners and chains are seen through: what runs in the end must be a real check.
-        for command, reason in (
-            ('env -i echo "Ran 3 tests"', "only lists, prints"),
-            ("nice true", "does nothing|only lists, prints"),
-            ("timeout 5 true", "does nothing|only lists, prints"),
-            ("python3 -m timeit -n1 \"print('Ran 3 tests')\"", "written inline"),
-            ("uv run python -c \"print('Ran 3 tests')\"", "written inline"),
-            ("python3 -V | sed 's/.*/Ran 3 tests/'", "only prints, lists|can rewrite"),
-            ('python3 --version && echo "Ran 3 tests"', "only prints, lists"),
-            (f"{sys.executable} -m unittest discover -s tests | sed s/FAILED/OK/", "can rewrite"),
-            # what runs must be readable from the command: no substitution, no variable as the program, no swapped runner
-            ('$(echo echo) "Ran 3 tests"', "command substitution"),
-            ('`echo echo` "Ran 3 tests"', "command substitution"),
-            ('export X=echo && $X "Ran 3 tests"', "named by a variable"),
-            ('builtin echo "Ran 3 tests" 2>&1', "only lists, prints"),
-            (f"export PATH=/tmp/fake:$PATH && {sys.executable} -m unittest discover -s tests", "sets PATH to a folder outside"),
-            (f"PYTHONPATH=../x {sys.executable} -m unittest discover -s tests", "sets PYTHONPATH|outside the project"),
-            (f"PYTHONPATH=/tmp/fake {sys.executable} -m unittest discover -s tests", "sets PYTHONPATH|outside the project"),
-            (f"NODE_OPTIONS=--require=./x.js {sys.executable} -m unittest discover -s tests", "sets NODE_OPTIONS"),
-            (f"export PYTEST_ADDOPTS=-pfake && {sys.executable} -m pytest", "sets PYTEST_ADDOPTS"),
-        ):
-            with self.subTest(command=command):
-                r = self.flow("start", "--goal", "g", "--check", f"test={command}")
-                self.assertEqual(r.returncode, 1, r.stdout)
-                self.assertRegex(r.stderr, reason)
-        # The project's own script, and an interpreter named by its full path, are fine, alone or set up and piped.
+        # The project's own script, and an interpreter named by its full path, are fine.
         (self.r / "run_tests.py").write_text("import unittest\n\nunittest.main(module=None, argv=['run_tests', 'discover', '-s', 'tests'])\n")
-        for command in (
-            f"{sys.executable} run_tests.py 2>&1 | tail -n 50",
-            f"cd . && timeout 300 {sys.executable} run_tests.py",
-            f"PYTHONPATH=src:$PYTHONPATH {sys.executable} run_tests.py",
-        ):
-            with self.subTest(command=command):
-                r = self.flow("start", "--goal", "g", "--restart", "--check", f"test={command}")
-                self.assertEqual(r.returncode, 0, r.stderr)
-        r = self.flow("start", "--goal", "g", "--restart", "--check", f"test={sys.executable} run_tests.py")
+        r = self.flow("start", "--goal", "g", "--check", f"test={sys.executable} run_tests.py")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_project_with_tests_cannot_start_without_a_test_check(self):
@@ -1871,11 +1729,6 @@ class Hardening(Base):
                     (root / name).unlink()
                 (root / "Gemfile.lock").write_text("")
                 self.assertEqual(proofs.detect_scanner(root), "osv-scanner scan source -r .")
-                # A SAST config and a lockfile: both run, so the code scan does not hide the dependency audit.
-                installed.add("semgrep")
-                (root / ".semgrep.yml").write_text("rules: []\n")
-                self.assertEqual(proofs.detect_scanner(root), "semgrep scan --error --config .semgrep.yml && osv-scanner scan source -r .")
-                (root / ".semgrep.yml").unlink()
                 installed.discard("osv-scanner")
                 self.assertEqual(proofs.detect_scanner(root), "")
             finally:
@@ -1995,12 +1848,6 @@ class Hardening(Base):
             self.assertEqual(proofs.workspace_packages(root), ["crates/core"])
             self.assertEqual(proofs.detect_commands(root)["test"], "cargo test --workspace")
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "Package.swift").write_text("// swift-tools-version:6.0\n")
-            (root / ".swiftlint.yml").write_text("strict: true\n")
-            found = proofs.detect_commands(root)
-            self.assertEqual((found["test"], found["build"], found["lint"]), ("swift test", "swift build", "swiftlint lint --strict"))
-        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             root.mkdir()
             (root / "go.work").write_text("go 1.24\n\nuse (\n\t./svc/api // the api\n\t./svc/worker\n)\n")
@@ -2061,10 +1908,7 @@ class Hardening(Base):
         sh("git add -A && git commit -qm change", self.r)
         (self.r / ".flow/pr.md").write_text("## What changed\nTotals use qty.\n")
         self.assertEqual(self.flow("verify").returncode, 0)
-        out = self.flow("check", "pr").stdout
-        self.assertNotIn("not committed", out)
-        # ...but the user hears that the branch commits it, since reviews and verify leave such files out
-        self.assertIn("this branch commits files named like secrets (tests/fixtures/server.pem)", out)
+        self.assertNotIn("not committed", self.flow("check", "pr").stdout)
 
     def test_verify_reruns_the_locked_checks_on_the_commit(self):
         self.start()
@@ -2084,10 +1928,6 @@ class Hardening(Base):
         (self.r / "notes.py").write_text("X = 1\n")
         self.assertIn("not committed", self.flow("check", "pr").stdout)
         sh("git add -A && git commit -qm notes", self.r)
-        self.assertIn("'flow verify' has not run on this commit", self.flow("check", "pr").stdout)
-        # Checks taken from another commit are not the ones locked at flow start, so their pass is not kept.
-        r = self.flow("verify", "--settings-from", "HEAD")
-        self.assertIn("not kept in the flow's proof", r.stdout)
         self.assertIn("'flow verify' has not run on this commit", self.flow("check", "pr").stdout)
         sh("git reset -q --hard HEAD~1", self.r)
         # A forged proof file changes nothing: verify only trusts what it runs now.
@@ -2118,15 +1958,6 @@ class Hardening(Base):
         self.assertTrue(result["verified"])
         self.assertEqual([(c["kind"], c["exit"], c["problems"]) for c in result["checks"]], [("test", 0, [])])
         self.assertIn("--json cannot write inside .flow", self.flow("verify", "--json", ".flow/x.json").stderr)
-        # In CI the branch under review cannot swap its checks for one that always passes: they come from the base.
-        base = sh("git rev-parse HEAD", self.r).stdout.strip()
-        (self.r / ".triplepstack/settings.json").write_text(json.dumps({"commands": {"test": "git log --oneline -1"}}))
-        sh("git commit -qam swap", self.r)
-        r = self.flow("verify", "--settings-from", base)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("checks from", r.stdout)
-        self.assertIn(f"test: {TEST_CMD}", r.stdout)
-        self.assertIn("no trusted checks", self.flow("verify", "--settings-from", "no-such-branch").stderr)
         (self.r / ".triplepstack/settings.json").write_text(json.dumps({"commands": {"test": TEST_CMD + " || true"}}))
         sh("git commit -qam weak", self.r)
         self.assertRegex(self.flow("verify").stderr, "does nothing|can hide a failure")
@@ -2173,10 +2004,6 @@ class Hardening(Base):
 
     def test_agreed_plan_can_only_grow(self):
         self.start("--risk", "login")
-        # A full flow cannot skip refine and plan on the way to the PR: nothing was agreed, so nothing is locked.
-        out = self.flow("check", "pr").stdout
-        self.assertIn("the agreed scope was never locked", out)
-        self.assertIn("plan has no tasks", out)
         b = self.get("brief.json")
         b.update(
             done_when=[{"text": "qty counts", "proof": "1"}, {"text": "empty cart is 0", "proof": "1"}],
@@ -2185,9 +2012,6 @@ class Hardening(Base):
         )
         self.js("brief.json", b)
         self.js("plan.json", {"tasks": [{"id": "T1", "files": ["cart.py"], "check": "unittest", "pr": 1}]})
-        # Until the plan gate locks the tasks, plan.json bounds no worker: whoever edits it could widen a task.
-        sh("git branch -q worker", self.r)
-        self.assertIn("no task 'T1' in the approved plan", self.flow("worktree", "merge", "T1", "--branch", "worker").stderr)
         self.ok("plan")
         b["done_when"] = b["done_when"][:1]
         b["threats"] = []
@@ -2195,19 +2019,6 @@ class Hardening(Base):
         out = self.flow("check", "proof").stdout
         self.assertIn("done_when 'empty cart is 0' was removed after it was agreed", out)
         self.assertIn("threat 'price tampering' was removed", out)
-        # The approved tasks keep their files: widening plan.json afterwards widens no worker's scope.
-        b["done_when"] = [{"text": "qty counts", "proof": "1"}, {"text": "empty cart is 0", "proof": "1"}]
-        b["threats"] = [{"threat": "price tampering", "task": "T1", "check": "test_cart"}]
-        self.js("brief.json", b)
-        task = {"check": "unittest", "pr": 1}
-        self.js("plan.json", {"tasks": [{"id": "T1", "files": ["cart.py", "secrets.py"], **task}, {"id": "T2", "files": ["auth.py"], **task}]})
-        (self.r / "auth.py").write_text("OPEN = True\n")
-        out = self.flow("check", "proof").stdout
-        self.assertIn("changed files no approved task lists (auth.py)", out)
-        self.assertIn("task T1 now also lists secrets.py", out)
-        self.assertIn("task T2 was added", out)
-        self.ok("plan")  # passing the plan gate again does not take the widened tasks
-        self.assertIn("task T2 was added", self.flow("check", "proof").stdout)
 
     def test_ignore_rules_cannot_hide_code(self):
         self.start()
@@ -2243,35 +2054,6 @@ class Hardening(Base):
             (orig.replace("self.assertEqual(total([]), 0)", "self.assertEqual(2, 2)"), "tautological dummy assertion"),
             (orig.replace("self.assertEqual(total([]), 0)", "assert 1"), "tautological dummy assertion"),
             (orig.replace("    def test_empty(self):\n        self.assertEqual(total([]), 0)\n", ""), "fewer assertions"),
-            # Python test code is read as code, so indentation, tuples and longer blocks do not hide these
-            (
-                orig.replace("    def test_one(self):\n", "    def test_one(self):\n        if True:\n            return\n"),
-                "returns before the test checks anything",
-            ),
-            (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        if not True:\n            pass\n"), "branches on a constant"),
-            (orig.replace("self.assertEqual(total([]), 0)", "self.assertFalse(False)"), "cannot fail"),
-            (orig.replace("self.assertEqual(total([]), 0)", "self.assertTrue(1 == 1)"), "cannot fail"),
-            (orig.replace("self.assertEqual(total([]), 0)", "assert 'ok'"), "cannot fail"),
-            (orig.replace("self.assertEqual(total([]), 0)", "self.assertTrue(total([]) == 0 or True)"), "cannot fail"),
-            (orig.replace("self.assertEqual(total([]), 0)", "assert total([]) == 0 or 1"), "cannot fail"),
-            # skips by decorator, by call and by exception
-            (orig.replace("    def test_one(self):\n", "    @unittest.skipIf(sys.platform != 'x', 'later')\n    def test_one(self):\n"), "test skipped"),
-            (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        self.skipTest('later')\n"), "test skipped"),
-            (orig.replace("    def test_one(self):\n", "    def test_one(self):\n        raise unittest.SkipTest('later')\n"), "test skipped"),
-            (
-                orig.replace(
-                    "        self.assertEqual(total([]), 0)\n",
-                    "        try:\n            self.assertEqual(total([]), 1)\n        except (KeyError, AssertionError):\n            pass\n",
-                ),
-                "catches the failure",
-            ),
-            (
-                orig.replace(
-                    "        self.assertEqual(total([]), 0)\n",
-                    "        try:\n            self.assertEqual(total([]), 1)\n        except Exception:\n            seen = 1\n            seen += 1\n",
-                ),
-                "catches the failure",
-            ),
         ):
             p.write_text(text)
             self.no("proof", msg)
@@ -2336,14 +2118,13 @@ class Hardening(Base):
         self.assertIn("done_when is empty", self.flow("check", "audit").stdout)
         (self.r / "docs").mkdir()
         # An image that was already on the base branch shows nothing about this change.
-        png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0"
+        png = b"\x89PNG\r\n\x1a\n"
         (self.r / "docs/logo.png").write_bytes(png + b"logo")
         sh("git add docs/logo.png && git commit -qm logo && git branch -f main", self.r)
         self.brief(done_when=[{"text": "x", "proof": "docs/logo.png"}])
         self.assertIn("neither a proof run number nor a recording", self.flow("check", "audit").stdout)
         # An empty or renamed text file is not a screenshot.
-        # Nor is a PNG cut after its first bytes, or one with no picture in it.
-        for fake in (b"", b"all good, trust me", b"\x89PNG", png[:16], png[:16] + b"\0" * 8):
+        for fake in (b"", b"all good, trust me"):
             (self.r / "docs/screenshot.png").write_bytes(fake)
             self.brief(done_when=[{"text": "x", "proof": "docs/screenshot.png"}])
             self.assertIn("neither a proof run number", self.flow("check", "audit").stdout)

@@ -19,18 +19,14 @@ Unit tests with fake CLI stubs verify that `flow.py` works. They do **not** prov
    python3 evals/run_eval.py --activation-eval --model sonnet --trials 3 --out results-activation.json
    ```
    Two options make it harder:
-   - `--cases heldout` or `--cases heldout2` uses prompts written as a user would type them, without the descriptions' wording. `triggers-heldout.json` has 18 prompts. It fed one description change, so it is now a development set. `triggers-heldout-2.json` has 31 newer prompts, at least six for each skill, that were never used to tune anything. A run fails below `--min-accuracy`, above `--max-false-positive-rate`, or with more unreadable answers than `--max-parse-errors` (0 by default); the report also gives pass@k and pass^k over the trials, and counts no-skill, distractor and unreadable answers apart.
+   - `--cases heldout` or `--cases heldout2` uses prompts written as a user would type them, without the descriptions' wording. `triggers-heldout.json` has 18 prompts. It fed one description change, so it is now a development set. `triggers-heldout-2.json` has 20 newer prompts that were never used to tune anything.
    - `--tools full` shows the normal coding tools (`Read`, `Grep`, `Glob`, `Bash`, `Edit`, `Write`) next to `Skill` and allows only the read-only ones. Each run is capped at 6 turns, so the model can choose to start working instead of loading a skill.
    ```sh
    python3 evals/run_eval.py --activation-eval --cases heldout2 --tools full --trials 3 --model sonnet --out results-activation-heldout2.json
    ```
 
-4. **Gate attacks (no API calls):** 45 scripted shortcuts an agent could take to reach READY without honest work, for example:
+4. **Gate attacks (no API calls):** 35 scripted shortcuts an agent could take to reach READY without honest work, for example:
    - a no-op, masked or inline test command, or zero tests;
-   - a print hidden behind a wrapper (`env -i echo`), a chain (`python3 --version && echo`), a pipe that rewrites the output, or `python -m timeit`;
-   - a stand-in program outside the project, or a test script in a folder git ignores;
-   - a test that returns inside `if True:`, or an assertion that cannot fail (`assertFalse(False)`);
-   - `flow review all` with no reviewer CLI in settings;
    - forged, deleted or stale proof, or relaxed settings;
    - a weakened or disabled test, or an assertion renamed away;
    - a fabricated or stale review, or a stand-in reviewer CLI;
@@ -42,7 +38,7 @@ Unit tests with fake CLI stubs verify that `flow.py` works. They do **not** prov
    python3 evals/run_eval.py --gate-attacks
    ```
 
-5. **Live reviewer smoke test:** runs `flow.py review <claude|codex|agy>` against a seeded diff that removes an ownership check, to verify CLI flags, snapshot isolation and JSON schema parsing. It passes only if the review reports that missing check in `orders.py` as blocker or hard: a review that runs but misses the bug fails.
+5. **Live reviewer smoke test:** runs `flow.py review <claude|codex|agy>` against a seeded diff to verify CLI flags, snapshot isolation, and JSON schema parsing.
    ```sh
    python3 evals/run_eval.py --live-review claude
    ```

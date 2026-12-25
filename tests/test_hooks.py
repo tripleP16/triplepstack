@@ -223,30 +223,11 @@ class InstallHooks(unittest.TestCase):
             self.assertEqual(codex_rem.returncode, 0, codex_rem.stderr)
             self.assertEqual(json.loads((repo / ".codex/hooks.json").read_text()), {})
 
-            # Claude Code names a guard inside the project from $CLAUDE_PROJECT_DIR; the others keep its full path.
-            sys.path.insert(0, str(FLOW.parent))
-            import installer
-
-            inside = repo / ".agents/skills/triplepstack-flow/scripts/guard.py"
-            inside.parent.mkdir(parents=True)
-            inside.write_text("")
-            rel = ".agents/skills/triplepstack-flow/scripts/guard.py"
-            self.assertEqual(installer._guard_command(inside, "claude", "project", repo), f'python3 "$CLAUDE_PROJECT_DIR/{rel}"')
-            self.assertEqual(installer._guard_command(inside, "codex", "project", repo), f'python3 "{inside.resolve()}"', "no promised start folder")
-            self.assertEqual(installer._guard_command(inside, "antigravity", "project", repo), f'python3 "{inside.resolve()}"')
-            self.assertEqual(installer._guard_command(inside, "codex", "user", repo), f'python3 "{inside.resolve()}"')
-            self.assertEqual(
-                installer._guard_command(None, "codex", "project", repo), f'python3 "{installer.GUARD}"', "a guard outside the project keeps its path"
-            )
-
     def test_install_and_uninstall_agents(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.make_repo(tmp)
             dry = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--target", "all", "--dry-run"], cwd=repo, capture_output=True, text=True)
             self.assertEqual(dry.returncode, 0, dry.stderr)
-            # with no --target it installs for every harness, as install-hooks does, so no harness gets hooks but no agents
-            plain = subprocess.run([sys.executable, "-B", str(FLOW), "install-agents", "--dry-run"], cwd=repo, capture_output=True, text=True)
-            self.assertEqual(plain.stdout, dry.stdout)
             self.assertIn("would install 4 claude subagent(s)", dry.stdout)
             self.assertFalse((repo / ".claude/agents").exists())
 

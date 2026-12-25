@@ -1,6 +1,5 @@
 """Isolated code review, audit prompt generation, finding recording, and marking."""
 
-import ipaddress
 import json
 import os
 import re
@@ -12,12 +11,12 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from urllib.parse import urlparse
 
 from git_ops import (
     MAX_DIFF,
     SEVERITIES,
     SKILL,
+    TOOLS,
     cached_tree,
     detect_host,
     die,
@@ -71,7 +70,7 @@ SNAPSHOT_EXCLUDED = re.compile(
 PROMPT_FILE = ".triplepstack-review-prompt.md"
 
 
-def reviewer_command(name, schema_file, out_file, copy, model, empty_mcp, budget_usd=0):
+def reviewer_command(name, schema_file, out_file, copy, model, empty_mcp):
     chosen = ["--model", model] if model else []
     prompt = "Do the review described in the input. Reply with the JSON only."
     if name == "codex":
@@ -116,8 +115,6 @@ def reviewer_command(name, schema_file, out_file, copy, model, empty_mcp, budget
         "claude",
         "--print",
         *chosen,
-        # the CLI itself stops at this review's share of review_budget_usd, so one call cannot run past it
-        *(["--max-budget-usd", f"{budget_usd:.2f}"] if budget_usd > 0 else []),
         "--setting-sources",
         "user",
         "--tools",
@@ -330,14 +327,12 @@ def export_snapshot(root, tree, dest):
 
 def redact_snapshot(dest):
     """Replace secret-shaped text in the snapshot's text files: a reviewer CLI reads them with its own tools and sends
-    what it reads to its provider, so a key hard-coded in a tracked file must not reach it either. A file too large to
-    redact here (a data dump, a log) is taken out of the snapshot rather than sent unread."""
-    for path in list(dest.rglob("*")):
+    what it reads to its provider, so a key hard-coded in a tracked file must not reach it either."""
+    for path in dest.rglob("*"):
         if path.is_symlink() or not path.is_file():
             continue
         try:
             if path.stat().st_size > 2 * 1024 * 1024:
-                path.unlink()
                 continue
             data = path.read_bytes()
         except OSError:
@@ -615,71 +610,22 @@ def binary_note(path, root, reviewer=""):
 
 
 # Variables that send a reviewer CLI's requests, or read its settings, somewhere other than its provider.
-ENDPOINT_VARS = re.compile(
-    r"_URL$|_URI$|_HOST$|_BASE$|_ENDPOINT$|^(?:HTTPS?|ALL)_PROXY$|^(?:https?|all)_proxy$|^CLAUDE_CONFIG_DIR$|^CODEX_HOME$|^GEMINI_CLI_HOME$"
-)
-# Where each CLI keeps its settings unless told otherwise: a settings folder anywhere else can hold a stand-in setup.
-CONFIG_HOMES = {"CLAUDE_CONFIG_DIR": "~/.claude", "CODEX_HOME": "~/.codex", "GEMINI_CLI_HOME": "~"}
-
-
-def local_host(value):
-    """Whether a URL or host:port names this machine: localhost and *.localhost, loopback addresses in any spelling
-    (127.0.0.2, ::1, ::ffff:127.0.0.1, 2130706433, 0x7f000001), 0.0.0.0, and link-local addresses, with or without
-    user@ in front."""
-    text = value.strip()
-    try:
-        host = (urlparse(text if re.match(r"^[A-Za-z][\w+.-]*://", text) else "//" + text).hostname or "").rstrip(".").lower()
-    except ValueError:
-        return bool(re.search(r"localhost|127\.|::1|0\.0\.0\.0", text, re.I))
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        address = ipaddress.ip_address(int(host, 0) if re.fullmatch(r"\d+|0x[0-9a-f]+", host) else host)
-    except ValueError:
-        return False
-    address = getattr(address, "ipv4_mapped", None) or address
-    return address.is_loopback or address.is_unspecified or address.is_link_local
+ENDPOINT_VARS = re.compile(r"_BASE_URL$|_ENDPOINT$|^(?:HTTPS?|ALL)_PROXY$|^(?:https?|all)_proxy$|^CLAUDE_CONFIG_DIR$|^CODEX_HOME$|^GEMINI_CLI_HOME$")
 
 
 def endpoint_note(root, reviewer):
     """Why a reviewer's endpoint looks redirected to a stand-in ('' when it does not): a base URL or proxy on this
-    machine, or a settings folder in a temporary folder, the project or anywhere but the CLI's usual one. A remote
-    company gateway is fine."""
+    machine, or a settings folder in a temporary folder or the project. A remote company gateway is fine."""
     places = stand_in_places(root)
     for name, value in sorted(reviewer_env(reviewer).items()):
         if not ENDPOINT_VARS.search(name) or not value:
             continue
-        if name not in CONFIG_HOMES and local_host(value):
+        if re.match(r"^(?:\w+://)?(?:localhost|127\.|0\.0\.0\.0|\[::1\]|::1)", value.strip(), re.I):
             return f"{name} sends its requests to this machine ({value.strip()[:60]})"
         real = os.path.realpath(os.path.expanduser(value)) if not re.match(r"^\w+://", value) else ""
         if real and any(real == p.rstrip("/") or real.startswith(p.rstrip("/") + "/") for p in places):
             return f"{name} points at a temporary folder or the project ({value.strip()[:60]})"
-        usual = os.path.realpath(os.path.expanduser(CONFIG_HOMES.get(name, "")))
-        if name in CONFIG_HOMES and real != usual:
-            return f"{name} points the CLI at a settings folder other than its usual {CONFIG_HOMES[name]} ({value.strip()[:60]})"
-    # The CLIs read their user settings (base URL, key helper) from under HOME or XDG_CONFIG_HOME: one moved into a
-    # temporary folder or the project, or a HOME that is not this account's, hands them settings an agent wrote.
-    env = reviewer_env(reviewer)
-    for name in ("HOME", "XDG_CONFIG_HOME"):
-        value = env.get(name) or ""
-        real = os.path.realpath(os.path.expanduser(value)) if value else ""
-        if real and any(real == p.rstrip("/") or real.startswith(p.rstrip("/") + "/") for p in places):
-            return f"{name} points at a temporary folder or the project ({value.strip()[:60]}), so the CLI reads settings from there"
-    account = account_home()
-    home = os.path.realpath(env["HOME"]) if env.get("HOME") else ""
-    if account and home and home != account:
-        return f"HOME is {env['HOME'][:60]}, not this account's home folder, so the CLI reads its settings from there"
     return ""
-
-
-def account_home():
-    """This account's home folder as the system records it, whatever HOME says ('' where there is no such record)."""
-    try:
-        import pwd
-
-        return os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
-    except (ImportError, KeyError, AttributeError, OSError):
-        return ""
 
 
 # Where package managers put the wrapper scripts they install: a small script there is how many real CLIs start.
@@ -753,7 +699,7 @@ def review_cost_each(root):
     return round(sum(costs) / len(costs), 4) if costs else 0
 
 
-def run_reviewer(root, brief, reviewer, mode, flavor, timeout, before, models, budget_usd=0):
+def run_reviewer(root, brief, reviewer, mode, flavor, timeout, before, models):
     """One review by one CLI on an isolated snapshot of 'before': (findings, binary, usage). Raises ReviewFailed."""
     review_id = secrets.token_hex(8)
     prompt = review_prompt(root, brief, mode, flavor, review_id)
@@ -769,7 +715,7 @@ def run_reviewer(root, brief, reviewer, mode, flavor, timeout, before, models, b
         prompt_file.write_text(prompt, encoding="utf-8")
         schema_file.write_text(json.dumps(SCHEMA), encoding="utf-8")
         empty_mcp.write_text('{"mcpServers": {}}\n', encoding="utf-8")
-        cmd = reviewer_command(reviewer, schema_file, out_file, copy, models.get(reviewer), empty_mcp, budget_usd)
+        cmd = reviewer_command(reviewer, schema_file, out_file, copy, models.get(reviewer), empty_mcp)
         started = time.time()
         with prompt_file.open(encoding="utf-8") as stdin:
             done = subprocess.run(cmd, cwd=copy, env=env, stdin=stdin, capture_output=True, text=True, errors="replace", timeout=timeout)
@@ -795,14 +741,7 @@ def cmd_review(args):
     brief = load(root, "brief.json")
     cfg = settings(root)
     if args.reviewer == "all":
-        key = "audit" if args.mode == "audit" else "review"
-        named = cfg[key]
-        if not named:
-            die(
-                f"settings '{key}' lists no CLI, so 'flow review all' sends the code to none: ask the user which CLI may "
-                f"read it and run 'flow review <cli>', set '{key}' in .triplepstack/settings.json, or hand in a fresh "
-                "subagent review with 'flow record-review'"
-            )
+        named = cfg["audit" if args.mode == "audit" else "review"] or list(TOOLS)
         reviewers = [r for r in named if shutil.which(r)]
         if not reviewers:
             die(f"none of {', '.join(named)} is installed. Tell the user, then use a fresh subagent session with 'flow record-review'")
@@ -834,8 +773,7 @@ def cmd_review(args):
     results, failed = {}, []
     # Each reviewer gets its own snapshot, prompt and review_id; they run at the same time, at most max_parallel.
     with ThreadPoolExecutor(max_workers=max(1, min(len(reviewers), cfg["max_parallel"]))) as pool:
-        share = round((budget - spent) / len(reviewers), 2) if budget else 0  # each reviewer's part of what is left
-        jobs = {pool.submit(run_reviewer, root, brief, r, args.mode, args.flavor, args.timeout, before, cfg["models"], share): r for r in reviewers}
+        jobs = {pool.submit(run_reviewer, root, brief, r, args.mode, args.flavor, args.timeout, before, cfg["models"]): r for r in reviewers}
         for job in as_completed(jobs):
             try:
                 results[jobs[job]] = job.result()
@@ -852,8 +790,6 @@ def cmd_review(args):
                 + (f", ${usage['cost_usd']}" if "cost_usd" in usage else "")
                 + (f", {usage['tokens']} tokens" if "tokens" in usage else "")
             )
-            if budget and "cost_usd" not in usage:
-                print(f"  {reviewer} reported no cost, so review_budget_usd cannot count this review. Tell the user")
     if failed:
         die("\n".join(failed))
 
@@ -881,17 +817,9 @@ def cmd_record_review(args):
 # A reviewer's comment that marks itself optional is a 'could' item; every other open thread must be settled.
 NIT = re.compile(r"^\W*(?:nit|nitpick|minor|optional|suggestion|non-blocking)\b", re.I)
 THREADS_QUERY = (
-    "query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$n){"
-    "reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}"
-    "nodes{id isResolved isOutdated path line originalLine comments(first:50){nodes{author{login} body url}}}}}}}"
+    "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){"
+    "reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine comments(first:1){nodes{author{login} body url}}}}}}}"
 )
-MAX_PAGES = 20  # 2,000 threads or discussions: past that, flow says what it left out
-
-
-def thread_text(comments, author_of):
-    """The first comment of a thread, then each reply with who wrote it: a clarification in a reply counts too."""
-    first, replies = (comments[0] if comments else {}), comments[1:]
-    return (first.get("body") or "") + "".join(f"\n\nReply from {author_of(c) or 'someone'}: {c.get('body') or ''}" for c in replies)
 
 
 def _host_json(root, prog, *args, codes=(0,)):
@@ -907,63 +835,31 @@ def _host_json(root, prog, *args, codes=(0,)):
     try:
         return json.loads(done.stdout) if done.stdout.strip() else None
     except json.JSONDecodeError:
-        pages = json_pages(done.stdout)
-        if pages is None:
-            die(f"{prog} {' '.join(args[:2])} did not return JSON")
-        return pages
-
-
-def json_pages(text):
-    """The pages a --paginate call prints one after another ('[...][...]'), joined into one list, or None."""
-    decoder, at, joined = json.JSONDecoder(), 0, []
-    while at < len(text):
-        while at < len(text) and text[at].isspace():
-            at += 1
-        if at == len(text):
-            break
-        try:
-            value, at = decoder.raw_decode(text, at)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(value, list):
-            return None
-        joined += value
-    return joined
+        die(f"{prog} {' '.join(args[:2])} did not return JSON")
 
 
 def github_feedback(root, number):
     """Unresolved review threads and failing checks of a GitHub pull request."""
     view = _host_json(root, "gh", "pr", "view", *([number] if number else []), "--json", "number,url") or {}
     repo = _host_json(root, "gh", "repo", "view", "--json", "owner,name") or {}
-    nodes, after = [], ""
-    for _ in range(MAX_PAGES):
-        data = _host_json(
-            root,
-            "gh",
-            "api",
-            "graphql",
-            "-f",
-            f"query={THREADS_QUERY}",
-            "-F",
-            f"owner={(repo.get('owner') or {}).get('login', '')}",
-            "-F",
-            f"name={repo.get('name', '')}",
-            "-F",
-            f"n={view.get('number', 0)}",
-            *(["-f", f"after={after}"] if after else []),
-        )
-        page = (((((data or {}).get("data") or {}).get("repository") or {}).get("pullRequest")) or {}).get("reviewThreads") or {}
-        nodes += page.get("nodes") or []
-        more = page.get("pageInfo") or {}
-        if not more.get("hasNextPage") or not more.get("endCursor"):
-            break
-        after = more["endCursor"]
-    else:
-        print(f"the PR has more than {MAX_PAGES * 100} review threads; only the first {MAX_PAGES * 100} were read. Tell the user")
+    data = _host_json(
+        root,
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        f"query={THREADS_QUERY}",
+        "-F",
+        f"owner={(repo.get('owner') or {}).get('login', '')}",
+        "-F",
+        f"name={repo.get('name', '')}",
+        "-F",
+        f"n={view.get('number', 0)}",
+    )
+    pull = ((((data or {}).get("data") or {}).get("repository") or {}).get("pullRequest")) or {}
     threads = []
-    for node in nodes:
-        comments = [c for c in ((node.get("comments") or {}).get("nodes") or []) if isinstance(c, dict)]
-        comment = comments[0] if comments else {}
+    for node in (pull.get("reviewThreads") or {}).get("nodes") or []:
+        comment = ((node.get("comments") or {}).get("nodes") or [{}])[0] or {}
         if node.get("isResolved") or not node.get("path"):
             continue
         threads.append(
@@ -972,7 +868,7 @@ def github_feedback(root, number):
                 "file": node["path"],
                 "line": node.get("line") or node.get("originalLine") or 1,
                 "author": (comment.get("author") or {}).get("login") or "someone",
-                "body": thread_text(comments, lambda c: (c.get("author") or {}).get("login")),
+                "body": comment.get("body") or "",
                 "url": comment.get("url") or view.get("url", ""),
                 "outdated": bool(node.get("isOutdated")),
             }
@@ -987,11 +883,10 @@ def gitlab_feedback(root, number):
     """Unresolved discussions and a failed pipeline of a GitLab merge request."""
     view = _host_json(root, "glab", "mr", "view", *([number] if number else []), "-F", "json") or {}
     iid, project = view.get("iid"), view.get("project_id")
-    discussions = _host_json(root, "glab", "api", "--paginate", f"projects/{project}/merge_requests/{iid}/discussions?per_page=100") or []
+    discussions = _host_json(root, "glab", "api", f"projects/{project}/merge_requests/{iid}/discussions?per_page=100") or []
     threads = []
     for discussion in discussions:
-        notes = [n for n in (discussion.get("notes") or []) if isinstance(n, dict) and not n.get("system")]
-        note = notes[0] if notes else {}
+        note = (discussion.get("notes") or [{}])[0] or {}
         where = note.get("position") or {}
         path = where.get("new_path") or where.get("old_path")
         if not note.get("resolvable") or note.get("resolved") or not path:
@@ -1002,7 +897,7 @@ def gitlab_feedback(root, number):
                 "file": path,
                 "line": where.get("new_line") or where.get("old_line") or 1,
                 "author": (note.get("author") or {}).get("username") or "someone",
-                "body": thread_text(notes, lambda n: (n.get("author") or {}).get("username")),
+                "body": note.get("body") or "",
                 "url": f"{view.get('web_url', '')}#note_{note.get('id')}",
                 "outdated": False,
             }

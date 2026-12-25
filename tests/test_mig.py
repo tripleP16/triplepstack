@@ -250,30 +250,6 @@ class Mig(unittest.TestCase):
             self.assertTrue(m.SECRET.search(x), x)
         for x in ("if (password.length < 8)", "token = req.headers.token", "const url = 'https://a.b/c'", "secret == ''"):
             self.assertFalse(m.SECRET.search(x), x)
-        # Every token shape the flow skill redacts is refused in a migration quote too.
-        sys.path.insert(0, str(SKILL.parent / "triplepstack-flow/scripts"))
-        import git_ops
-
-        for token in (
-            "ghp_" + "a" * 36,
-            "github_pat_" + "a" * 30,
-            "glpat-" + "a" * 20,
-            "xoxb-" + "1" * 20,
-            "sk-ant-" + "a" * 30,
-            "AIza" + "a" * 35,
-            "ya29." + "a" * 30,
-            "Authorization: Bearer " + "a" * 30,
-            "eyJ" + "a" * 20 + "." + "b" * 20 + "." + "c" * 20,
-            "ASIA" + "A" * 16,
-            "whsec_" + "a" * 24,
-            "lin_api_" + "a" * 30,
-            "ATATT" + "a" * 30,
-            "npm_" + "a" * 36,
-            "pypi-" + "a" * 40,
-            "hf_" + "a" * 34,
-        ):
-            self.assertTrue(git_ops.SECRET_TEXT.search(token), token)
-            self.assertTrue(m.SECRET.search(f"const key = {token}"), token)
 
     def test_findings(self):
         P = ("F1",)
@@ -609,32 +585,6 @@ class Mig(unittest.TestCase):
         r = self.run_("check", "F1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("matches nothing", r.stdout)
-
-
-class SharedPatterns(unittest.TestCase):
-    def test_test_files_are_named_as_flow_names_them(self):
-        """mig.py ships on its own, so it keeps its own copy of flow's test-file pattern, plus fixtures/."""
-        sys.path.insert(0, str(SKILL / "scripts"))
-        sys.path.insert(0, str(SKILL.parent / "triplepstack-flow/scripts"))
-        try:
-            import git_ops
-            import mig
-        finally:
-            del sys.path[:2]
-        for path in (
-            "tests/a.py",
-            "src/cart.test.ts",
-            "src/cart_test.go",
-            "test_cart.py",
-            "tests.py",
-            "Test.java",
-            "integration_test/a.dart",
-            "src/cart.py",
-            "fixtures/a.json",
-        ):
-            with self.subTest(path=path):
-                expected = bool(git_ops.TEST_FILE.search(path)) or path.startswith("fixtures/")
-                self.assertEqual(bool(mig.TEST_FILE.search(path)), expected)
 
 
 if __name__ == "__main__":

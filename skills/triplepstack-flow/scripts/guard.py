@@ -58,12 +58,7 @@ SHELL_TOOLS = {"Bash", "run_command", "shell", "exec_command", "local_shell", "u
 CODE_TOOLS = {"run_workflow"}  # tools that run code the agent wrote, not a shell command
 INTERPRETERS = re.compile(r"^(?:python(?:\d(?:\.\d+)?)?|pypy\d?|node|nodejs|deno|bun|ruby|perl|php|osascript)$")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
-# Programs that run the command after them. proofs.py keeps a table of the same programs; tests/test_guard_redteam.py
-# checks the two agree.
-WRAPPERS = {
-    "env", "command", "builtin", "exec", "nice", "nohup", "sudo", "doas", "time", "timeout", "gtimeout", "xargs", "stdbuf",
-    "caffeinate", "ionice", "xvfb-run", "setsid", "chronic",
-}  # fmt: skip
+WRAPPERS = {"env", "command", "builtin", "exec", "nice", "nohup", "sudo", "doas", "time", "timeout", "xargs", "stdbuf", "caffeinate"}
 KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case", "esac", "!", "{", "}", "function"}
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", ";;", "(", ")", "\n"}
 WRITE_PROGRAMS = {"rm", "mv", "cp", "ln", "unlink", "truncate", "tee", "install", "sponge", "rsync", "touch", "chmod", "shred", "patch"}
@@ -78,9 +73,6 @@ CODE_WRITES = re.compile(
     r"|shutil\.(?:rmtree|move|copy\w*)\s*\(|\.(?:unlink|rename|replace|touch)\s*\(|json\.dump\s*\("
     r"|\b(?:writeFile|appendFile|unlink|rm|rename|copyFile|truncate)(?:Sync)?\s*\(|\bfs\.(?:promises\.)?\w*(?:write|unlink|rm|rename)"
     r"|File\.(?:write|delete|rename)|\bunlink\s*\(|>\s*['\"]?\S*(?:proof|findings|baseline)\.json"
-    # io.FileIO, open() with its mode in a variable (m = 'w'; open(p, m)), Node write streams in any case
-    r"|\bFileIO\s*\(|\bopen\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?,\s*(?:mode\s*=\s*)?[A-Za-z_]\w*\s*[,)]"
-    r"|(?i:create_?write_?stream|write_?file(?:sync)?)\s*\("
 )
 # The key path written out, or built from its parts: Path('.git', 'triplepstack', 'key'), ... / 'triplepstack' / 'key'.
 SIGNING_KEY = re.compile(r"triplepstack/key\b|['\"]triplepstack['\"]\s*[,/]\s*['\"]key['\"]")
@@ -92,48 +84,16 @@ FLOW_SIGNERS = re.compile(
     r"|\bsave\s*\([^)]*['\"](?:proof|findings|baseline)\.json"
     r"|\b(?:proofs|gates|git_ops|review|flow)\.\w+\s*=(?!=)"
 )
-OWN_SCRIPTS = os.path.dirname(os.path.realpath(__file__))
-# Importing any of flow's modules from outside flow: everything they do for an agent, flow.py's subcommands do, and
-# through them any state function can be reached under another name. A project's own module of the same name is fine.
-FLOW_NAMES = {"flow", "git_ops", "proofs", "gates", "review", "tickets", "installer", "stack", "guard"}
-IMPORTED = re.compile(
-    r"(?:^|[;:]|\bthen\b|\bdo\b)\s*(?:from\s+([\w.]+)\s+import\b|import\s+((?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*[\w.]+))"
-    r"|\b(?:import_module|__import__)\s*\(\s*['\"]([\w.]+)['\"]"
-    r"|\bspec_from_file_location\s*\([^)]*?(\w+)\.py\b",
+# Importing flow's modules from outside flow at all: everything they do for an agent, flow.py's subcommands do, and
+# through them any state function can be reached under another name.
+FLOW_IMPORT = re.compile(
+    r"(?:^|[;:]|\bthen\b|\bdo\b)\s*(?:from\s+(?:git_ops|proofs|gates|review)\s+import\b"
+    r"|import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:git_ops|proofs|gates)\b)"
+    r"|\b(?:import_module|__import__)\s*\(\s*['\"](?:git_ops|proofs|gates|review)['\"]"
+    r"|\bspec_from_file_location\s*\([^)]*(?:git_ops|proofs|gates|review)\.py",
     re.M,
 )
-
-
-def is_flow_scripts(folder):
-    """A folder holding flow's scripts: this one, or another install or copy of them."""
-    return os.path.isfile(os.path.join(folder, "git_ops.py")) and os.path.isfile(os.path.join(folder, "guard.py"))
-
-
-def project_module(name, cwd):
-    """Whether 'name' is the project's own module (next to where the code runs, or under src/), not flow's."""
-    for folder in (cwd, os.path.join(cwd, "src")):
-        for path, package in ((os.path.join(folder, name + ".py"), False), (os.path.join(folder, name, "__init__.py"), True)):
-            if not os.path.isfile(path):
-                continue
-            real = os.path.realpath(path)
-            home = os.path.dirname(os.path.dirname(real)) if package else os.path.dirname(real)
-            if not is_flow_scripts(home) and not HARNESS_DIR.search(real.replace("\\", "/")):
-                return True
-    return False
-
-
-def flow_imports(code, cwd):
-    """flow's modules the code imports by name, leaving out a project's own module of the same name."""
-    names = set()
-    for found in IMPORTED.finditer(code):
-        if found.group(2):
-            names |= {part.split()[0].split(".")[0] for part in found.group(2).split(",") if part.strip()}
-        for group in (1, 3, 4):
-            if found.group(group):
-                names.add(found.group(group).split(".")[0])
-    return sorted(n for n in names & FLOW_NAMES if not (cwd and project_module(n, cwd)))
-
-
+OWN_SCRIPTS = os.path.dirname(os.path.realpath(__file__))
 # Where harnesses install plugins and skills: a copy of flow there is never the project's own source.
 HARNESS_DIR = re.compile(r"/\.(?:claude|agents|codex|gemini|antigravity)/")
 # Files that register hooks, this guard among them.
@@ -178,12 +138,9 @@ RUNNERS = {
     "mamba": {"run"},
     "micromamba": {"run"},
     "bundle": {"exec"},
-    "pnpm": {"exec", "dlx"},
-    "yarn": {"exec", "dlx"},
+    "pnpm": {"exec"},
+    "yarn": {"exec"},
     "direnv": {"exec"},
-    "mise": {"exec", "x"},
-    "asdf": {"exec"},
-    "pipx": {"run"},
     "uvx": None,
     "npx": None,
     "bunx": None,
@@ -518,22 +475,11 @@ def strip_prefix(words):
                     except ValueError:
                         words[:0] = text.split()
                     continue
-                if (
-                    (
-                        flag in ("-u", "-g", "-n", "-s", "-k", "-C", "-I", "-P", "-n1")
-                        and words
-                        and name in ("sudo", "doas", "timeout", "gtimeout", "xargs", "nice")
-                    )
-                    or flag in ("-c", "-n", "-p", "-s", "-f", "-e", "-w")
-                    and words
-                    and name in ("ionice", "xvfb-run")
-                ):
+                if flag in ("-u", "-g", "-n", "-s", "-k", "-C", "-I", "-P", "-n1") and words and name in ("sudo", "doas", "timeout", "xargs", "nice"):
                     words.pop(0)
             continue
         if name in RUNNERS and (RUNNERS[name] is None or words[1:2] and words[1] in RUNNERS[name]):
             del words[: 1 if RUNNERS[name] is None else 2]
-            if name == "mise" and "--" in words:
-                del words[: words.index("--") + 1]  # mise exec python@3 node@20 -- <command>
             while words and words[0].startswith("-"):
                 flag = words.pop(0)
                 if flag in RUNNER_VALUE_OPTS and words:
@@ -561,7 +507,6 @@ RUNNER_MODULES = {
     "trace": {"-f", "--file", "-C", "--coverdir", "--ignore-module", "--ignore-dir"},
     "pdb": {"-c", "--command"},
     "timeit": {"-n", "--number", "-r", "--repeat", "-s", "--setup", "-u", "--unit"},
-    "code": set(),  # an interactive console: it runs what it reads on stdin
 }
 
 
@@ -611,15 +556,9 @@ def interpreter_parts(prog, args):
                     while j < len(rest_args):
                         a = rest_args[j]
                         if a in takes:
-                            # timeit's setup and pdb's commands ('!import os; ...') are code run before the script
-                            if (module, a) in (("timeit", "-s"), ("timeit", "--setup"), ("pdb", "-c"), ("pdb", "--command")) and j + 1 < len(rest_args):
+                            if module == "timeit" and a in ("-s", "--setup") and j + 1 < len(rest_args):
                                 codes.append(rest_args[j + 1])
                             j += 2
-                            continue
-                        attached = re.match(r"^(?:--setup=|--command=|-s(?=.)|-c(?=.))(.*)$", a, re.S)
-                        if attached and module in ("timeit", "pdb"):
-                            codes.append(attached.group(1))
-                            j += 1
                             continue
                         if a.startswith("-"):
                             j += 1
@@ -725,23 +664,6 @@ PUBLISH = {
 HTTP_CLIENTS = {"curl", "wget", "http", "https", "xh", "xhs"}
 HTTP_DATA = re.compile(r"^(?:-d|-F|-T|--data(?:-\w+)?|--json|--form(?:-string)?|--upload-file|--post-data|--post-file|--body-data|--body-file)(?:=|$)")
 LOCAL_URL = re.compile(r"^(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|[\w.-]+\.localhost)(?::\d+)?(?:[/?#]|$)", re.I)
-
-
-def standing_yes_covers(action, words):
-    """Whether TRIPLEPSTACK_ALLOW_REMOTE=1, the user's standing yes for delivery work, covers this remote action: a
-    plain push, a PR, MR or issue change, a tracker export. Publishing, deploying, infrastructure, raw API writes,
-    deleting and rewriting history always ask."""
-    args = words[1:]
-    if action == "git push":
-        rewrites = {"-f", "--force", "--force-with-lease", "--force-if-includes", "-d", "--delete", "--mirror", "--prune", "--all", "--tags"}
-        return not any(a in rewrites or a.startswith(("--force", "+")) or (":" in a and a.split(":", 1)[0] == "") for a in args)
-    if action.endswith((" delete", " transfer", " archive")):
-        return False
-    if action.startswith(("gh pr ", "gh issue ", "glab mr ", "glab issue ", "acli jira ", "az boards ", "az repos pr ")):
-        return True
-    return action.endswith("export --go")
-
-
 AZ_GROUPS = {"repos", "boards", "pipelines", "devops", "artifacts"}
 AZ_WRITES = {"create", "update", "delete", "set-vote", "add", "remove", "run", "complete", "abandon", "reactivate", "queue", "publish", "import", "set"}
 
@@ -806,7 +728,7 @@ def remote_action(words):
         if rest[:1] == ["api"]:
             flags = " ".join(rest[1:])
             method = re.search(r"(?:-X|--method)[=\s]*([A-Za-z]+)", flags)  # also -XPOST
-            if (method and method.group(1).upper() != "GET") or (not method and re.search(r"(?:^|\s)(?:-[fF]|--field\b|--raw-field\b|--input\b)", flags)):
+            if (method and method.group(1).upper() != "GET") or (not method and re.search(r"(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b", flags)):
                 return "gh api write"
             return ""
         if len(rest) >= 2 and rest[1] in GH_WRITES.get(rest[0], ()):
@@ -815,9 +737,7 @@ def remote_action(words):
     if prog == "glab":
         rest = _after_options(args, {"-R", "--repo"})
         # '-X POST', '-XPOST', '--method=PATCH': any method but GET writes
-        if rest[:1] == ["api"] and re.search(
-            r"(?:-X|--method)[=\s]*(?!GET\b)[A-Za-z]+|(?:^|\s)(?:-[fF]|--field\b|--raw-field\b|--input\b)", " ".join(rest[1:])
-        ):
+        if rest[:1] == ["api"] and re.search(r"(?:-X|--method)[=\s]*(?!GET\b)[A-Za-z]+|(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b", " ".join(rest[1:])):
             return "glab api write"
         if len(rest) >= 2 and rest[1] in GLAB_WRITES.get(rest[0], ()):
             return f"glab {rest[0]} {rest[1]}"
@@ -859,44 +779,6 @@ def remote_action(words):
         if name == "flow.py" and "compound" in args and ("--force" in args or any(INSTRUCTION_FILES.search(a) for a in args)):
             return "flow compound over an instruction file"
     return ""
-
-
-REVIEW_CLIS = ("claude", "codex", "agy")
-
-
-def unlisted_reviewer(words, here):
-    """A question when 'flow.py review <cli>' would send the project's code to a CLI that the project's settings do not
-    list under review or audit, or '' when they do (the user agreed to those already)."""
-    prog, args = (words[0].rsplit("/", 1)[-1], words[1:]) if words else ("", [])
-    if not INTERPRETERS.match(prog) or posixpath.basename(interpreter_parts(prog, args)[2]) != "flow.py":
-        return ""
-    # the words that are not options or an option's value: 'review --mode audit codex' names codex, not audit
-    rest, skip = [], False
-    for arg in args:
-        if skip:
-            skip = False
-        elif arg.startswith("-"):
-            skip = arg in ("--mode", "--flavor", "--timeout", "--base", "--file", "--reviewer")
-        else:
-            rest.append(arg)
-    at = rest.index("review") if "review" in rest else -1
-    target = rest[at + 1] if at >= 0 and at + 1 < len(rest) else ""
-    if target not in REVIEW_CLIS + ("all",):
-        return ""
-    listed = set()
-    for folder in (os.path.expanduser("~"), _work_tree(here or os.getcwd())):  # the user's settings, then the project's
-        try:
-            with open(os.path.join(folder, ".triplepstack", "settings.json"), encoding="utf-8") as handle:
-                saved = json.load(handle)
-            listed |= {str(c) for key in ("review", "audit") for c in (saved.get(key) or []) if isinstance(saved, dict)}
-        except (OSError, ValueError, AttributeError, TypeError):
-            pass
-    if target == "all" or target in listed:
-        return ""  # 'flow review all' only uses the CLIs listed in settings, and refuses when none are
-    return (
-        f"flow review {target} sends the change and the code around it to {target}, which no .triplepstack/settings.json "
-        "lists under review or audit. Confirm the user agrees to share the code with it."
-    )
 
 
 def copy_target(prog, args):
@@ -943,7 +825,7 @@ def state_write(words, cwd):
     awk_inplace = prog in AWKS and any(
         a in ("-iinplace", "--include=inplace") or (a in ("-i", "--include") and args[n + 1 : n + 2] == ["inplace"]) for n, a in enumerate(args)
     )
-    if awk_inplace or prog in WRITE_PROGRAMS or (prog in ("sed", "perl", "ruby") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
+    if awk_inplace or prog in WRITE_PROGRAMS or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
         named = [a for a in args if not a.startswith("-")]
         if any(protected_state(a, cwd) for a in named):
             return True
@@ -1030,33 +912,12 @@ def git_config_pairs(args):
             setting, n = arg[2:], n + 1
         elif arg.startswith("--config-env="):
             setting, n = arg.partition("=")[2], n + 1
-        elif arg == "--config-env" and n + 1 < len(args):
-            setting, n = args[n + 1], n + 2
         else:
             n += 2 if arg in GIT_VALUE_OPTS else 1
             continue
         key, _, value = setting.partition("=")
         pairs.append((key, value))
     return pairs
-
-
-def git_config_writes(args):
-    """(key, value) a 'git config <key> <value>' (or 'git config set <key> <value>') stores for later runs."""
-    rest = _after_options(args, GIT_VALUE_OPTS)
-    if rest[:1] != ["config"]:
-        return []
-    words, n = [], 1
-    while n < len(rest):
-        word = rest[n]
-        if word in ("-f", "--file", "--blob", "--type", "--comment", "--value"):
-            n += 2
-            continue
-        if not word.startswith("-"):
-            words.append(word)
-        n += 1
-    if words[:1] == ["set"]:
-        words = words[1:]
-    return [(words[0], words[1])] if len(words) >= 2 and words[0] not in ("get", "unset", "list", "edit", "rename-section", "remove-section") else []
 
 
 def key_by_name(prog, args, cwd):
@@ -1081,7 +942,7 @@ def instruction_copy(prog, args):
     if prog in ("cp", "mv", "install", "ln"):
         target, _ = copy_target(prog, args)
         return bool(target and INSTRUCTION_FILES.search(target.replace("\\", "/")))
-    if prog == "tee" or (prog in ("sed", "perl", "ruby") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
+    if prog == "tee" or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
         return any(INSTRUCTION_FILES.search(a.replace("\\", "/")) for a in args if not a.startswith("-"))
     if prog == "dd":
         return any(a.startswith("of=") and INSTRUCTION_FILES.search(a[3:].replace("\\", "/")) for a in args)
@@ -1103,12 +964,9 @@ def patch_touches_state(path, cwd):
 
 
 def expand(word, variables):
-    """$NAME and ${NAME} replaced by values assigned earlier in the same command. ${NAME:0}, ${NAME%x}, ${NAME#x},
-    ${NAME/a/b}, ${NAME^^} and ${NAME[0]} are taken as the whole value: what they cut away cannot make a path safe, and
-    judging the whole value keeps '${A:0}${B:0}' as the joined path it spells."""
+    """$NAME and ${NAME} replaced by values assigned earlier in the same command."""
     if isinstance(word, tuple):
         return (word[0], expand(word[1], variables))
-    word = re.sub(r"\$\{([A-Za-z_]\w*)[:%#/^,@\[][^}]*\}", lambda m: variables.get(m.group(1), m.group(0)), word)
     return re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: variables.get(m.group(1), m.group(0)), word)
 
 
@@ -1174,8 +1032,8 @@ def code_writes_state(code):
     return bool(STATE_HINT.search(code) and CODE_WRITES.search(code))
 
 
-def code_forges_state(code, cwd=""):
-    return bool(flow_imports(code, cwd) or FLOW_MODULES.search(code) and FLOW_SIGNERS.search(code))
+def code_forges_state(code):
+    return bool(FLOW_IMPORT.search(code) or FLOW_MODULES.search(code) and FLOW_SIGNERS.search(code))
 
 
 def script_text(path, cwd):
@@ -1239,7 +1097,7 @@ def judge_code(code, cwd, whole_file=False, depth=0):
         return KEY
     if (writes and STATE_LITERAL.search(code)) if whole_file else code_writes_state(code):
         return CODE_STATE
-    if code_forges_state(code, cwd):
+    if code_forges_state(code):
         return FORGE
     if writes and INSTALLED_COPY_LITERAL.search(code):
         return TAMPER
@@ -1268,26 +1126,6 @@ def module_text(module, cwd):
     return ""
 
 
-BRACE_LIST = re.compile(r"(?<!\$)\{([^{}\s'\"]*,[^{}\s'\"]*)\}")
-PARAM_DEFAULT = re.compile(r"\$\{\w+:?[-=?+]([^{}]*)\}")
-
-
-def shell_variants(command):
-    """The command as the shell may spell it out: each '{a,b}' list taken at its first, second ... choice, and each
-    '${X:-word}' as its word. [] when it has neither."""
-    if not (BRACE_LIST.search(command) or PARAM_DEFAULT.search(command)):
-        return []
-    plain = PARAM_DEFAULT.sub(lambda m: m.group(1), command)
-    lists = [m.group(1).split(",") for m in BRACE_LIST.finditer(plain)][:4]
-    if not lists:
-        return [plain]
-    variants = []
-    for choice in range(min(max(len(items) for items in lists), 8)):
-        picks = iter(items[min(choice, len(items) - 1)] for items in lists)
-        variants.append(BRACE_LIST.sub(lambda _m, picks=picks: next(picks, ""), plain, count=len(lists)))
-    return variants
-
-
 def judge_shell(command, cwd="", depth=0):
     """(decision, reason) for a shell command, or None."""
     if depth > 4:
@@ -1295,20 +1133,6 @@ def judge_shell(command, cwd="", depth=0):
     verdicts = []
     if SIGNING_KEY.search(command):
         return ("deny", "Blocked access to flow's signing key. Only flow.py uses it.")
-    # PYTHONPATH pointed at flow's scripts lets any script import them, whatever the project's own modules are called
-    for value in re.findall(r"\bPYTHONPATH=(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)", command):
-        for part in value.strip("\"'").split(os.pathsep):
-            folder = os.path.realpath(os.path.join(cwd or ".", os.path.expanduser(part))) if part else ""
-            if folder and is_flow_scripts(folder):
-                return FORGE
-    # 'cat .git/triplep{s,z}tack/key', 'rm .fl{o,x}w/proof.json', 'git ${X:-push}': judge what the shell will run too
-    for variant in shell_variants(command):
-        if variant != command:
-            found = judge_shell(variant, cwd, depth + 1)
-            if found and found[0] == "deny":
-                return found
-            if found:
-                verdicts.append(found)
     command, heredocs = split_heredocs(command)
     for program, body in heredocs:
         found = judge_shell(body, cwd, depth + 1) if program in SHELLS else judge_code(body, cwd)
@@ -1332,15 +1156,8 @@ def judge_shell(command, cwd="", depth=0):
             return ("deny", "Blocked an unparsable command that seems to write flow-owned state.")
         tokens = command.split()
     here, variables = cwd, {}
-    # arrays ('A=(.flow/proof.json)'): every element is judged where the array is used, so it stands for its first word
-    arrays = {}
-    for name, items in re.findall(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=\(([^)]*)\)", command):
-        words_in = items.split()
-        arrays[name] = next((w.strip("\"'") for w in words_in if ".flow" in w or "triplepstack" in w), words_in[0].strip("\"'") if words_in else "")
-    variables.update(arrays)
     fed, decoded, copies = [], False, {}  # files read by earlier commands, decoders seen, files copied in this command
     outer = []  # the folder before each subshell: a 'cd' inside '( ... )' does not move the commands after it
-    pushed = []  # folders pushd left, for popd
     for words in segments(tokens, scopes=True):
         if words is SUBSHELL_OPEN:
             outer.append(here)
@@ -1362,7 +1179,7 @@ def judge_shell(command, cwd="", depth=0):
         for word in words:
             if isinstance(word, str) and re.fullmatch(r"[A-Za-z_]\w*=.*", word):
                 name, _, value = word.partition("=")
-                variables[name] = arrays.get(name, value) if value in ("", "(") else value  # 'A=(' opens an array
+                variables[name] = value
         plain = strip_prefix([w for w in words if not isinstance(w, tuple)])
         if plain and plain[0] in ("export", "declare", "local", "readonly", "typeset"):
             for word in plain[1:]:
@@ -1370,35 +1187,14 @@ def judge_shell(command, cwd="", depth=0):
                 if eq:
                     variables[name] = value
             continue
-        if plain and plain[0] == "printf" and "-v" in plain[1:-1]:
-            # 'printf -v F %s .flow/proof.json' sets F, as an assignment does
-            at = plain.index("-v")
-            rest = plain[at + 2 :]
-            text = rest[0] if rest else ""
-            for arg in rest[1:]:
-                text = text.replace("%s", arg, 1) if "%s" in text else text + arg
-            variables[plain[at + 1]] = text
-            continue
-        if plain and plain[0] in ("read", "mapfile", "readarray"):
-            # 'read F <<< .flow/proof.json' sets F to what it reads
-            names = [w for w in plain[1:] if re.fullmatch(r"[A-Za-z_]\w*", w)]
-            given = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<<<"]
-            if names and given:
-                variables[names[-1]] = given[0]
         if settings_write(words, here):
             verdicts.append(("ask", "Changing the project's triplepstack settings can relax the gates. Confirm with the user first."))
         if hook_config_write(words, here):
             verdicts.append(HOOK_ASK)
         if any(INSTRUCTION_FILES.search(str(w[1]).replace("\\", "/")) for w in words if isinstance(w, tuple) and w[0] == ">"):
             verdicts.append(INSTRUCTION_ASK)
-        if plain and plain[0] == "popd":
-            here = pushed.pop() if pushed else here
-            continue
-        if plain and plain[0] in ("cd", "pushd"):
-            # 'pushd' moves like 'cd' and remembers where it was, for 'popd'
-            target = next((w for w in plain[1:] if not w.startswith("-") or w == "-"), os.path.expanduser("~"))
-            if plain[0] == "pushd":
-                pushed.append(here)
+        if plain and plain[0] == "cd":
+            target = plain[1] if len(plain) > 1 else os.path.expanduser("~")
             here = _real(target, here) if here or os.path.isabs(target) else posixpath.normpath(posixpath.join(here or ".", target))
             continue
         if state_write(words, here):
@@ -1421,24 +1217,17 @@ def judge_shell(command, cwd="", depth=0):
         if instruction_copy(prog, args):
             verdicts.append(INSTRUCTION_ASK)
         if prog == "git":
-            leading = [
-                a for a in args[: next((n for n, a in enumerate(args) if not a.startswith("-") and (n == 0 or args[n - 1] not in GIT_VALUE_OPTS)), len(args))]
-            ]
-            if any(a == "--exec-path" or a.startswith("--exec-path=") for a in leading):
-                verdicts.append(("ask", "git --exec-path makes git run its commands from another folder. Confirm with the user first."))
-            # settings for this run (-c) and settings stored for later runs (git config): both can run programs
-            for how, (key, value) in [("git -c", p) for p in git_config_pairs(args)] + [("git config", p) for p in git_config_writes(args)]:
+            for key, value in git_config_pairs(args):
                 name = key.lower()
                 if name.startswith("alias."):
                     # what the alias runs: '!cmd' is a shell command, anything else more git
                     found = judge_shell(value[1:] if value.startswith("!") else "git " + value, here, depth + 1)
-                    verdicts.append(found or ("ask", f"{how} {key} defines a git command. Confirm with the user first."))
+                    verdicts.append(found or ("ask", f"git -c {key} defines a command for this run. Confirm with the user first."))
                 elif re.fullmatch(
-                    r"core\.(?:hookspath|fsmonitor|sshcommand|pager|editor|askpass|excludesfile|attributesfile)|credential\..*helper"
-                    r"|.*\.insteadof|sequence\.editor|diff\..*\.(?:textconv|command)|merge\..*\.driver|filter\..*",
+                    r"core\.(?:hookspath|fsmonitor|sshcommand|pager|editor|askpass)|credential\..*helper|.*\.insteadof|sequence\.editor|diff\..*\.(?:textconv|command)|filter\..*",
                     name,
                 ):
-                    verdicts.append(("ask", f"{how} {key} can make git run another program or ignore other files. Confirm with the user first."))
+                    verdicts.append(("ask", f"git -c {key} can make git run another program. Confirm with the user first."))
         named = [a for a in args if not a.startswith("-")]
         stdin_files = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<"]
         here_strings = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<<<"]
@@ -1466,8 +1255,8 @@ def judge_shell(command, cwd="", depth=0):
                 written[_real(target, here)] = "\n".join(piped + [script_text(f, here) for f in named])
         if prog in ("echo", "printf"):
             fed_text = " ".join(a for a in args if not re.fullmatch(r"-[neE]+", a))
-            if code_forges_state(fed_text, here) or code_writes_state(fed_text):
-                verdicts.append(FORGE if code_forges_state(fed_text, here) else CODE_STATE)
+            if code_forges_state(fed_text) or code_writes_state(fed_text):
+                verdicts.append(FORGE if code_forges_state(fed_text) else CODE_STATE)
             piped.append(fed_text)
             for target in targets:
                 written[_real(target, here)] = fed_text
@@ -1479,25 +1268,6 @@ def judge_shell(command, cwd="", depth=0):
             for source in sources:
                 for key in (dest, posixpath.join(dest, posixpath.basename(source))):
                     copies.setdefault(key, []).append(source)
-        if prog in ("source", ".") and args:
-            # a sourced file runs in this shell, as if typed here
-            found = judge_shell(text_of(args[0]), here, depth + 1)
-            if found:
-                verdicts.append(found)
-            continue
-        system = plain and re.match(r"/(?:bin|sbin|usr|opt|nix|snap|System|Library|Applications)/", plain[0])
-        if plain and "/" in plain[0] and not system and not (prog in SHELLS or INTERPRETERS.match(prog) or prog in AWKS):
-            # a script run by its path (./forge.py, scripts/x.sh, /tmp/forge.py): judged as what its first line says
-            # runs it. Installed programs (/usr/bin, /opt/homebrew) are not read.
-            text = text_of(plain[0])
-            if text and "\0" not in text[:4096]:
-                first = text.split("\n", 1)[0]
-                if first.startswith("#!") and re.search(r"python|node|deno|bun|ruby|perl|php", first):
-                    found = judge_code(text, here, whole_file=True)
-                else:
-                    found = judge_shell(text, here, depth + 1)
-                if found:
-                    verdicts.append(found)
         if prog in SHELLS or prog == "eval":
             script = None
             if prog == "eval":
@@ -1533,10 +1303,6 @@ def judge_shell(command, cwd="", depth=0):
                 found_any.append(judge_code(text_of(script), here, whole_file=True))
             elif module:
                 found_any.append(judge_code(module_text(module, here), here, whole_file=True))
-                if module in ("code", "pdb"):
-                    # 'python3 -m code < forge.py': the console runs what it reads
-                    found_any += [judge_code(text_of(f), here, whole_file=True) for f in stdin_files or fed]
-                    found_any += [judge_code(text, here) for text in ([] if stdin_files else piped)]
             elif not codes:
                 found_any += [judge_code(text_of(f), here, whole_file=True) for f in stdin_files or fed]
                 found_any += [judge_code(text, here) for text in ([] if stdin_files else piped)]
@@ -1547,19 +1313,9 @@ def judge_shell(command, cwd="", depth=0):
             if deny:
                 return deny
             verdicts += found_any
-        unlisted = unlisted_reviewer(plain, here)
-        if unlisted:
-            verdicts.append(("ask", unlisted))
         action = remote_action(plain)
-        if action and standing_yes_covers(action, plain):
+        if action:
             verdicts.append(("ask", f"{action}: this changes something other people see or a remote system. Confirm explicitly before running."))
-        elif action:
-            verdicts.append(
-                (
-                    "ask",
-                    f"{action}: this publishes, deploys, deletes or rewrites something remote, or restarts the work; no standing yes covers it. Confirm explicitly before running.",
-                )
-            )
     deny = next((v for v in verdicts if v[0] == "deny"), None)
     # A question about hooks, settings or decoded code comes before one about a push, which a standing yes may cover.
     return deny or next((v for v in verdicts if "other people see" not in v[1]), verdicts[0] if verdicts else None)
@@ -1619,18 +1375,14 @@ def evaluate(event):
             return None
         return found
     if tool in CODE_TOOLS:
-        # Antigravity's run_workflow runs Python the agent wrote: every text field is judged as inline code, in the
-        # folder it names (Cwd) when it names one.
-        where = next((_real(v, cwd) for k, v in inp.items() if str(k).lower() in ("cwd", "workdir", "workingdirectory") and isinstance(v, str) and v), cwd)
-        found = judge_code("\n".join(_strings(inp)), where)
+        # Antigravity's run_workflow runs Python the agent wrote: every text field is judged as inline code.
+        found = judge_code("\n".join(_strings(inp)), cwd)
         if found:
             return found
-        # a script it is pointed at by path (ScriptPath and the like, with or without an extension) is judged as the
-        # file it is
-        named = [v for k, v in inp.items() if isinstance(v, str) and re.search(r"(?:script|file|path)$", str(k), re.I) and str(k).lower() not in ("cwd",)]
+        # a script it is pointed at by path (ScriptPath and the like) is judged as the file it is
         for text in _strings(inp):
-            if len(text) < 1024 and "\n" not in text and (text in named or re.search(r"\.(?:py|sh|js|mjs|ts|rb)$", text.strip())):
-                found = judge_code(script_text(text.strip(), where), where, whole_file=True)
+            if len(text) < 1024 and "\n" not in text and re.search(r"\.(?:py|sh|js|mjs|ts|rb)$", text.strip()):
+                found = judge_code(script_text(text.strip(), cwd), cwd, whole_file=True)
                 if found:
                     return found
     if tracker_write(tool):

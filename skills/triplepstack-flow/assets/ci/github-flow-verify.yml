@@ -1,7 +1,6 @@
 # Reruns the project's locked checks on every pull request with `flow verify`, trusting no file an agent wrote.
 # Copy to .github/workflows/flow-verify.yml. Prerequisites:
-#   1. .triplepstack/settings.json names the checks under "commands" (flow verify runs only those). They are read
-#      from the base branch, so a pull request cannot weaken the checks it is judged by.
+#   1. .triplepstack/settings.json names the checks under "commands" (flow verify runs only those).
 #   2. Replace the setup step with the project's own (toolchains, dependencies).
 #   3. Pin TRIPLEPSTACK_REF to a release commit you have read, not a branch.
 name: flow verify
@@ -18,7 +17,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2  # the merge commit and its first parent, the base branch
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -34,7 +32,7 @@ jobs:
           git -C "$RUNNER_TEMP/triplepstack" checkout -q FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/triplepstack" rev-parse HEAD)" = "$TRIPLEPSTACK_REF"
       - name: Rerun the locked checks on the commit
-        run: python3 "$RUNNER_TEMP/triplepstack/skills/triplepstack-flow/scripts/flow.py" verify --settings-from HEAD^1 --json "$RUNNER_TEMP/flow-verify.json"
+        run: python3 "$RUNNER_TEMP/triplepstack/skills/triplepstack-flow/scripts/flow.py" verify --json "$RUNNER_TEMP/flow-verify.json"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

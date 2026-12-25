@@ -31,15 +31,8 @@ AGY_DENIED_ALWAYS = ["call_mcp_tool"]
 AGY_DENIED_READ_ONLY = ["run_workflow", "invoke_subagent", "browser_subagent"]
 
 
-def _guard_command(guard_path=None, target="claude", scope="user", root=None):
-    """The hook command. For Claude Code in project scope, a guard inside the project is named from
-    $CLAUDE_PROJECT_DIR, which Claude Code sets for every hook, so the file holds no path of this machine. Codex and
-    Antigravity give hooks no such variable and do not promise which folder they start in, and a hook script that is
-    not found can let tool calls through, so for them the guard keeps its full path: keep those hook files out of git."""
+def _guard_command(guard_path=None):
     script = Path(guard_path).resolve() if guard_path else GUARD
-    top = Path(root).resolve() if root else None
-    if target == "claude" and scope == "project" and top and (script == top or top in script.parents):
-        return f'python3 "$CLAUDE_PROJECT_DIR/{script.relative_to(top).as_posix()}"'
     return f'python3 "{script}"'
 
 
@@ -135,9 +128,9 @@ def merge_hook_config(target, data, command, uninstall=False):
 
 def install_hooks(targets, scope="project", root=None, home=None, dry_run=False, uninstall=False, guard_path=None):
     """Idempotently install or remove PreToolUse guard hooks for Claude Code, Antigravity, and/or Codex."""
+    command = _guard_command(guard_path)
     results = []
     for target in targets:
-        command = _guard_command(guard_path, target=target, scope=scope, root=root)
         path = target_path(target, scope, root=root, home=home)
         current = _read_json_obj(path)
         updated = merge_hook_config(target, current, command, uninstall=uninstall)

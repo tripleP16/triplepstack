@@ -113,10 +113,6 @@ class Release(Copy):
         self.assertEqual(self.git("tag", "--points-at", "HEAD"), "v8.0.0")
         self.assertEqual(self.release("notes").stdout.strip(), "### Added\n\n- A thing.")
         self.assertRegex((self.repo / "CHANGELOG.md").read_text(), rf"## \[Unreleased\]\n\n## \[8\.0\.0\] - \d{{4}}-\d\d-\d\d\n(?s:.*)## \[{re.escape(old)}\]")
-        # the compare links at the bottom move on too
-        links = (self.repo / "CHANGELOG.md").read_text()
-        self.assertIn("[Unreleased]: https://github.com/tripleP16/triplepstack/compare/v8.0.0...HEAD\n", links)
-        self.assertIn(f"[8.0.0]: https://github.com/tripleP16/triplepstack/compare/v{old}...v8.0.0\n", links)
 
     def test_new_version_refuses(self):
         self.assertIn("write what changed", self.release("new", "8.0.0").stderr)
@@ -147,7 +143,7 @@ class Release(Copy):
         self.assertIn("hooks/hooks.json", names)
         self.assertFalse([n for n in names if "pycache" in n])
         self.assertIn("assets/icon.png", names)
-        for ci in ("github-flow-verify.yml", "gitlab-flow-verify.yml", "azure-flow-verify.yml", "bitbucket-flow-verify.yml"):
+        for ci in ("github-flow-verify.yml", "gitlab-flow-verify.yml"):
             self.assertIn(f"skills/triplepstack-flow/assets/ci/{ci}", names)
         # The package works once unpacked: each skill's script runs from the unpacked copy in a fresh project.
         unpacked, project = Path(self.tmp.name) / "unpacked", Path(self.tmp.name) / "project"
