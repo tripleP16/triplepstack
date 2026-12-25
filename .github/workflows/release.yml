@@ -1,5 +1,5 @@
 # Runs when a version tag such as v0.3.0 is pushed. Reruns every check CI runs, then creates the GitHub release with the skill file, its CycloneDX
-# bill of materials, their checksums and a signed build provenance attestation for both.
+# bill of materials, their checksums and a signed build provenance attestation for all three.
 name: release
 on:
   push:
@@ -27,8 +27,7 @@ jobs:
         with:
           node-version: "24"
       - run: python tools/release.py check "$TAG"
-      - run: python tests/run.py
-      - run: python evals/run_eval.py --dry-run   # includes the gate attacks
+      - run: python tests/run.py   # test_evals runs the eval dry run and the gate attacks
       - uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           args: "check ."
@@ -46,5 +45,6 @@ jobs:
           subject-path: |
             dist/triplepstack.skill
             dist/triplepstack.cdx.json
+            dist/SHA256SUMS
       - run: python tools/release.py notes > notes.md
       - run: gh release create "$TAG" dist/triplepstack.skill dist/triplepstack.cdx.json dist/SHA256SUMS --title "$TAG" --notes-file notes.md --verify-tag

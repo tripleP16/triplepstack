@@ -13,6 +13,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SKILLS = ("triplepstack-flow", "triplepstack-greenfield", "triplepstack-migration")
+sys.path.insert(0, str(REPO / "tools"))
+import release
 
 
 def run(*command, cwd, **env):
@@ -164,6 +166,13 @@ class Release(Copy):
         bom = json.loads((self.repo / "dist/triplepstack.cdx.json").read_text())
         self.assertEqual((bom["bomFormat"], bom["specVersion"], bom["components"]), ("CycloneDX", "1.6", []))
         self.assertEqual(bom["metadata"]["component"]["hashes"][0]["content"], first.split()[0], "the bill names the package it describes")
+        self.assertRegex(bom["metadata"]["component"].get("purl", "pkg:github/x/y@v0"), r"^pkg:github/[^/]+/[^/@]+@v\d")
+        self.assertTrue(bom["metadata"]["tools"]["components"][0]["name"])
+        self.assertEqual(release.bill_problems(bom), [])
+        broken = json.loads(json.dumps(bom))
+        broken["metadata"]["component"]["hashes"][0]["content"] = "not-a-digest"
+        broken["dependencies"][0]["dependsOn"] = ["missing@1"]
+        self.assertEqual(len(release.bill_problems(broken)), 2)
         (self.repo / "skills/triplepstack-flow/SKILL.md").touch()
         self.assertEqual(self.release("package").returncode, 0)
         self.assertEqual((self.repo / "dist/SHA256SUMS").read_text(), first)

@@ -1,12 +1,16 @@
 """Stage gate verification logic for triplepstack-flow."""
 
+import json
 import math
 from collections import Counter
+import os
 import re
 import sys
+import tempfile
 
 from git_ops import (
     NOISE_FILE,
+    SECRET_FILE,
     SEVERITIES,
     TEST_FILE,
     TOOLS,
@@ -34,6 +38,7 @@ from proofs import (
     is_noop_cmd,
     is_trivial_cmd,
     locked_commands,
+    outside_project,
     repro_verdict,
     runs_locked_test,
     same_command,
@@ -125,8 +130,15 @@ HTML_TAGS = set(
 # Code that stops a test from checking anything: a branch that never runs, a swallowed assertion failure.
 DISABLED_BODY = re.compile(
     r"^\s*if\s*\(?\s*(?:False|false|0)\s*\)?\s*(?::|\{)|\bexcept\s+AssertionError\b"
-    r"|\bexcept\s*(?:Exception|BaseException)?\s*(?:as\s+\w+)?\s*:\s*pass\b"
-    r"|\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*\}"
+    r"|\bexcept\s*(?:Exception|BaseException)?\s*(?:as\s+\w+)?\s*:\s*(?:pass|return\b|continue\b|_\s*=)"
+    r"|\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*(?:void\s+\w+\s*;?|return\s*;?)?\s*\}"
+)
+# The same written over two lines, in one block of added lines: 'except Exception:' then 'pass', 'catch (e) {' then '}'.
+SWALLOWED_BLOCK = re.compile(
+    r"^\s*except\b\s*(?:\(?\s*(?:Exception|BaseException|AssertionError)\b[^:\n]*)?(?:\s+as\s+\w+)?\s*:\s*(?:#[^\n]*)?\n"
+    r"\s*(?:pass|\.\.\.|continue|return\b[^\n]*|_\s*=[^\n]*)\s*(?:#[^\n]*)?$"
+    r"|\bcatch\s*(?:\([^)\n]*\))?\s*\{\s*(?://[^\n]*)?\n\s*(?:(?:void\s+\w+|return)\s*;?\s*\n\s*)?\}",
+    re.M,
 )
 # Files a done_when result may cite besides a proof run: what a recording or screenshot leaves.
 EVIDENCE_FILE = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|mp4|webm|mov|mkv|zip|har|trace|pdf)$", re.I)
@@ -142,7 +154,11 @@ MIGRATION_FILE = re.compile(
 ROLLBACK_WORDS = re.compile(r"roll\s*-?\s*back|down\s+migration|revert|reversible|expand|contract", re.I)
 UI_FILE = re.compile(
     r"\.(?:tsx|jsx|vue|svelte|astro|html?|css|scss|sass|less|erb|haml|slim|cshtml|razor|xaml|storyboard|xib)$"
-    r"|\.blade\.php$",
+    r"|\.blade\.php$"
+    # mobile: Flutter widgets and screens, SwiftUI views, Jetpack Compose screens and Android layouts
+    r"|(?:^|/)lib/(?:.+/)?(?:widgets?|screens?|pages?|views?|ui|components?)/[^/]+\.dart$|_(?:screen|page|widget|view)\.dart$"
+    r"|(?:View|Screen)\.swift$|(?:^|/)Views?/[^/]+\.swift$"
+    r"|(?:Screen|Composable|Component)s?\.kt$|(?:^|/)ui/(?:.+/)?[^/]+\.kt$|(?:^|/)res/layout[^/]*/[^/]+\.xml$",
     re.I,
 )
 
@@ -204,7 +220,14 @@ def real_media(path):
     if suffix == ".webp":
         return head.startswith(b"RIFF") and head[8:12] == b"WEBP"
     if suffix == ".har":
-        return head.lstrip().startswith(b"{")
+        # an HTTP archive with at least one recorded request, not just a pair of braces
+        try:
+            if path.stat().st_size > 64 * 1024 * 1024:
+                return False
+            log = json.loads(path.read_text(encoding="utf-8", errors="replace")).get("log") or {}
+        except (OSError, ValueError, AttributeError):
+            return False
+        return isinstance(log, dict) and isinstance(log.get("entries"), list) and any(isinstance(e, dict) and e.get("request") for e in log["entries"])
     return False
 
 
@@ -259,6 +282,7 @@ def release_gaps(root, brief, cfg):
             for r in load(root, "proof.json", [])
             if r.get("kind") == "migration" and r.get("tree") == tree and r.get("exit") == 0 and not r.get("setup_error")
             if not (is_noop_cmd(r.get("command")) or is_trivial_cmd(r.get("command")) or inline_program(r.get("command")))
+            and not outside_project(root, str(r.get("command") or ""))
         ]
         if not real:
             problems.append(
@@ -439,8 +463,8 @@ TEST_DEF = re.compile(
 )
 SELF_EQUAL = re.compile(
     r"\bassert\s+([\w.]+|'[^']*'|\"[^\"]*\")\s*==\s*\1\s*$"
-    r"|\bassert(?:Equal|Equals|Same|_eq!?)\s*\(\s*([^,()]+?)\s*,\s*\2\s*\)"
-    r"|\bexpect\s*\(\s*([^()]+?)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\3\s*\)"
+    r"|\bassert(?:Equal|Equals|Same|_eq!?)\s*\(\s*((?:[^,()]|\([^()]*\))+?)\s*,\s*\2\s*\)"
+    r"|\bexpect\s*\(\s*((?:[^()]|\([^()]*\))+?)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\3\s*\)"
     r"|\bassert\s+(?:not\s+False|\d*[1-9]\d*)\s*$"
 )
 
@@ -460,12 +484,22 @@ def _early_return(path, new_text, added_numbers):
     for number in sorted(added_numbers):
         if number < 2 or number > len(rows):
             continue
-        if not re.fullmatch(r"\s*return\s*(?:None|;)?\s*;?", rows[number - 1]):
+        # any return: 'return', 'return True', 'return ""', 'return 2;', with or without a comment after it
+        if not re.match(r"\s*return\b", rows[number - 1]):
             continue
         # walk up to the test's first line: a return with no assertion before it stops the test before it checks
         start = next((i for i in range(number - 2, -1, -1) if TEST_DEF.search(rows[i]) or re.search(r"\b(?:it|test)\s*\(.*=>\s*\{\s*$", rows[i])), None)
-        if start is not None and not any(ASSERT_LINE.search(_code_only(rows[i], path)) for i in range(start + 1, number - 1)):
-            found.append(number)
+        if start is None or any(ASSERT_LINE.search(_code_only(rows[i], path)) for i in range(start + 1, number - 1)):
+            continue
+        between = rows[start + 1 : number - 1]
+        if path.endswith(".py"):
+            # only a return in the test's own body, not one in a function or lambda defined inside it
+            body = next((r for r in rows[start + 1 : number] if r.strip()), "")
+            if len(rows[number - 1]) - len(rows[number - 1].lstrip()) != len(body) - len(body.lstrip()):
+                continue
+        elif any(re.search(r"\bfunction\b|=>", r) for r in between):
+            continue
+        found.append(number)
     return found
 
 
@@ -541,7 +575,15 @@ def weakened_tests(root, brief):
         if any(DUMMY_ASSERT.search(l) or SELF_EQUAL.search(l) for l in added):
             problems.append(f"tautological dummy assertion added in {path}")
         raw_added = [l[1:] for l in body if l.startswith("+") and not l.startswith("+++")]
-        if any(DISABLED_BODY.search(l) for l in raw_added):
+        blocks, block = [], []  # added lines kept together per hunk, for checks that span lines
+        for line in body:
+            if line.startswith("@@"):
+                blocks.append("\n".join(block))
+                block = []
+            elif line.startswith("+") and not line.startswith("+++"):
+                block.append(line[1:])
+        blocks.append("\n".join(block))
+        if any(DISABLED_BODY.search(l) for l in raw_added) or any(SWALLOWED_BLOCK.search(b) for b in blocks):
             problems.append(
                 f"{path} adds code that keeps a test from checking anything (if False, a swallowed "
                 "assertion error or an empty catch). Give the reason in brief.json test_changes"
@@ -878,7 +920,10 @@ def round_close_state(root, tree, mode):
     if not matched or any(r.get("tree") == tree for r in matched) or len({r.get("tree") for r in matched}) < settings(root)["max_rounds"]:
         return ""
     last = matched[-1]["tree"]
-    fixed = [f for f in reviews.get("findings", []) if f.get("tree") == last and str(f.get("source", "")).startswith(f"{mode}:") and f.get("status") == "fixed"]
+    # A combined pass ('--mode both') files its findings once, as the review's: they belong to the audit half too.
+    combined = any(r.get("combined") for r in matched if r.get("tree") == last)
+    sources = ("review:", "audit:") if combined else (f"{mode}:",)
+    fixed = [f for f in reviews.get("findings", []) if f.get("tree") == last and str(f.get("source", "")).startswith(sources) and f.get("status") == "fixed"]
     if not fixed or not all(f.get("marked_tree") == tree for f in fixed):
         return ""
     return "blocker" if any(f.get("severity") == "blocker" for f in fixed) else "closed"
@@ -1002,6 +1047,16 @@ def gate_pr(root):
         for p in excused
         if bodies and not any(p in t for t in texts)
     ]
+    # Reasons that switch a gate off are quoted in the PR, so the reviewers see what was not proven and why.
+    flat = [" ".join(t.split()).lower() for t in texts]
+    for field, reason, what in (
+        ("brief.json migration_check_reason", brief.get("migration_check_reason"), "no migration run"),
+        ("brief.json performance.single_run_reason", (brief.get("performance") or {}).get("single_run_reason"), "a single benchmark run"),
+        ("--no-tests at flow start", load_kept_baseline(root).get("no_tests_reason"), "no test run"),
+    ):
+        quoted = " ".join(str(reason or "").split()).lower()[:80]
+        if bodies and quoted and not any(quoted in t for t in flat):
+            problems.append(f"{field} accepts {what}, but no PR text gives that reason: quote it under Proof, for the reviewers")
     for body, text in zip(bodies, texts):
         prose = re.sub(r"```.*?```|<!--.*?-->|!\[[^\]]*\]\([^)]*\)", " ", text, flags=re.S)
         words, diagrams = len(prose.split()), len(re.findall(r"```mermaid", text))
@@ -1016,11 +1071,26 @@ def gate_pr(root):
     return problems
 
 
+def head_tree_without_secrets(root, head_tree):
+    """HEAD's tree with secret-named files (*.pem, *credentials*.json...) left out, as snapshot_tree leaves them out,
+    so a committed test certificate or fixture does not look like an uncommitted change forever."""
+    listed = git("ls-tree", "-r", "-z", "--name-only", "HEAD", cwd=root, check=False)
+    secrets = [p for p in listed.split("\0") if p and SECRET_FILE.search(p)]
+    if not secrets:
+        return head_tree
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        git("read-tree", "HEAD", cwd=root, env=env)
+        git("rm", "--cached", "-q", "--", *secrets, cwd=root, env=env)
+        return git("write-tree", cwd=root, env=env)
+
+
 def verify_gaps(root):
     """The PR is of a commit: 'flow verify' must have rerun every locked check on that commit, and passed, with
     nothing left uncommitted that the PR would not carry."""
     head = git("rev-parse", "--verify", "-q", "HEAD^{commit}", cwd=root, check=False)
     head_tree = git("rev-parse", "--verify", "-q", "HEAD^{tree}", cwd=root, check=False)
+    head_tree = head_tree_without_secrets(root, head_tree) if head_tree else head_tree
     runs = [r for r in load(root, "proof.json", []) if r.get("kind") == "verify" and r.get("verified_by") == "flow verify"]
     last = runs[-1] if runs else None
     if snapshot_tree(root) != head_tree:

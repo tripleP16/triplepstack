@@ -268,32 +268,68 @@ def cmd_package(args):
             package.writestr(info, path.read_bytes(), compresslevel=9)
     digest = hashlib.sha256(out.read_bytes()).hexdigest()
     sbom = out.parent / "triplepstack.cdx.json"
-    sbom.write_text(json.dumps(software_bill(digest), indent=2) + "\n", encoding="utf-8")
+    bill = software_bill(digest)
+    problems = bill_problems(bill)
+    if problems:
+        die("the bill of materials is not valid CycloneDX 1.6: " + "; ".join(problems))
+    sbom.write_text(json.dumps(bill, indent=2) + "\n", encoding="utf-8")
     sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in (out, sbom)]
     (out.parent / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
     print(out.relative_to(ROOT))
     print(f"sha256 {digest}")
 
 
+def bill_problems(bill):
+    """What a CycloneDX 1.6 reader would reject in the bill: the fields the schema requires, with the types and forms
+    it gives them. A check of the parts this file uses, so release needs no download of the schema."""
+    problems = []
+    if bill.get("bomFormat") != "CycloneDX" or bill.get("specVersion") != "1.6" or not isinstance(bill.get("version"), int):
+        problems.append("bomFormat, specVersion 1.6 and an integer version are required")
+    component = (bill.get("metadata") or {}).get("component") or {}
+    if component.get("type") not in ("application", "library", "framework", "file") or not component.get("name"):
+        problems.append("metadata.component needs a known type and a name")
+    for found in component.get("hashes") or []:
+        if found.get("alg") != "SHA-256" or not re.fullmatch(r"[0-9a-f]{64}", found.get("content", "")):
+            problems.append("hashes must be SHA-256 hex digests")
+    if "purl" in component and not re.fullmatch(r"pkg:[a-z][a-z0-9.+-]*/[^@\s]+@[^\s]+", component["purl"]):
+        problems.append(f"purl '{component['purl']}' is not a package URL")
+    tools = (bill.get("metadata") or {}).get("tools")
+    if tools is not None and not (isinstance(tools, dict) and all(t.get("name") for t in tools.get("components", []))):
+        problems.append("metadata.tools must be an object whose components have names")
+    refs = {component.get("bom-ref")} | {c.get("bom-ref") for c in bill.get("components") or []}
+    for dep in bill.get("dependencies") or []:
+        if dep.get("ref") not in refs or any(d not in refs for d in dep.get("dependsOn") or []):
+            problems.append(f"dependency '{dep.get('ref')}' names a bom-ref the bill does not hold")
+    return problems
+
+
 def software_bill(digest):
     """A CycloneDX 1.6 bill of materials for the package. The scripts use only the Python standard library, so it lists
     no third-party components. No timestamp or serial number, so the same commit always gives the same file."""
     plugin = json.loads(CLAUDE_PLUGIN.read_text(encoding="utf-8"))
+    repository = plugin.get("repository", "")
+    found = re.match(r"https://github\.com/([^/]+)/([^/#?]+?)(?:\.git)?/?$", repository)
+    component = {
+        "type": "application",
+        "bom-ref": f"triplepstack@{plugin['version']}",
+        "name": "triplepstack",
+        "version": plugin["version"],
+        "description": plugin.get("description", ""),
+        "licenses": [{"license": {"id": plugin.get("license", "MIT")}}],
+        "hashes": [{"alg": "SHA-256", "content": digest}],
+        "properties": [{"name": "runtime", "value": "python>=3.9 standard library only"}],
+    }
+    if found:
+        component["purl"] = f"pkg:github/{found.group(1)}/{found.group(2)}@v{plugin['version']}"
+    if repository:
+        component["externalReferences"] = [{"type": "vcs", "url": repository}]
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.6",
         "version": 1,
         "metadata": {
-            "component": {
-                "type": "application",
-                "bom-ref": f"triplepstack@{plugin['version']}",
-                "name": "triplepstack",
-                "version": plugin["version"],
-                "description": plugin.get("description", ""),
-                "licenses": [{"license": {"id": plugin.get("license", "MIT")}}],
-                "hashes": [{"alg": "SHA-256", "content": digest}],
-                "properties": [{"name": "runtime", "value": "python>=3.9 standard library only"}],
-            },
+            "tools": {"components": [{"type": "application", "name": "triplepstack tools/release.py", "version": plugin["version"]}]},
+            "component": component,
         },
         "components": [],
         "dependencies": [{"ref": f"triplepstack@{plugin['version']}", "dependsOn": []}],

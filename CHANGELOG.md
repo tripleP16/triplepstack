@@ -4,6 +4,42 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 
 ## [Unreleased]
 
+### Security
+
+- Words after the locked test command can only pick tests (`-k`, `-p *.py`, a test path in the project, `-v`), never add a runner flag, a shell operator or a path outside the project. Recorded runs drop variables that inject code into runners (`PYTEST_ADDOPTS`, `JDK_JAVA_OPTIONS`, `GIT_CONFIG_*`, `DOTNET_STARTUP_HOOKS` and others) and temporary or relative `PATH` folders.
+- A locked check cannot run a script outside the project (`python3 /tmp/fake.py`) or a program from a temporary folder.
+- The whole review prompt is redacted before a reviewer CLI sees it, not only the diff: the goal, the commands run, earlier notes and the project's own notes too. More token shapes are caught (AWS temporary keys, webhook secrets, Linear, Atlassian, npm and PyPI tokens).
+- The guard sees `awk -i inplace`, `git -C <dir> checkout`, `git apply` or `git am` of a patch that names flow state, archive extraction into `.flow`, an attached `gh api -XPOST`, options before `acli jira`, writes through nested parentheses in `open()`, the signing key named in pieces, and writes inside subshells. Tracker MCP tools are judged by their first verb after a product word (`jira_get_issue` reads, `check_and_merge_pr` writes).
+- Antigravity's `run_workflow` tool, which runs Python, is registered with the guard and judged like inline code.
+- Replacing an agent instruction file (a whole new `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` by a file tool, or a shell write into one) asks first, as the guard's own description already said; small edits to one do not.
+- The reviewer's snapshot has secret-shaped text redacted in its files too, not only in its prompt; Hugging Face tokens are caught.
+- Read-only subagents installed for Antigravity also refuse `run_workflow`, `invoke_subagent` and `browser_subagent`, so they cannot run code or start an agent that may write.
+- `flow start` refuses to leave out a test suite the project's files show: add `--check test`, or pass `--no-tests '<reason>'` with the user's yes, and the PR text must quote that reason.
+- Locked checks, benchmarks and migration runs cannot use a path outside the project (`../fake.py`, a test folder in `/tmp`, a script not written yet) or one in `.flow` or `.git`. `flow verify` holds settings commands to the same rules as `flow start`. `--version`, `--help` and `git status`-style commands count as trivial.
+- The guard sees `git -c alias.*` (judging what the alias runs) and `git -c` settings that run programs (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand` and others); `python3 -m timeit`, `cProfile`, `profile`, `trace` and `pdb`; `xargs` fed protected paths; `env -S`; for-loop word lists; `git apply` and `patch` fed on stdin; archives on disk that hold `.flow` state; `curl -o` and `wget -O` into state; reads of the key from inside its folder, by `find -name key -exec`, or through `tar -C .git`; `run_workflow` pointed at a script file; copies, `tee` and `sed -i` into agent instruction files; curl's `--url=`; and `glab api --input`.
+- A reviewer CLI that is a `#!` script outside the folders package managers install into counts as a possible stand-in at any size, and so does a real one whose base URL or proxy points at this machine or whose settings folder is in a temporary folder or the project. Antigravity reviews get only Gemini and Vertex sign-in variables, not gcloud's SDK settings or other Google tokens.
+- The repro journal lives in git's private folder, not `.flow/restore`; one left in the old place is still restored.
+- CI templates refuse a `TRIPLEPSTACK_REF` that is not a full 40-character commit and check the checkout matches it.
+
+### Fixed
+
+- Weakened-test checks catch a swallowed failure written over two lines (`except Exception:` then `pass`, `return` or `_ = ...`; an empty `catch` block or one that only voids the error), any `return` in a test's own body before its first check, and `assertEqual(total([]), total([]))`.
+- A `.har` file counts as UI evidence only when it holds recorded requests.
+- A test run that found no tests, or whose code did not load (exit 5 on Python 3.12+ and pytest), is named as such.
+- `flow status` counts a check as fresh only when the proof gate would: the locked command, passing on this code, and for tests one that shows tests ran with none failing.
+- A committed fixture whose name looks like a secret file no longer counts as an uncommitted change.
+- A reason that switches a gate off (`migration_check_reason`, `performance.single_run_reason`) must be quoted in the PR text.
+- Projects with `uv.lock`, `poetry.lock` or `pdm.lock` run their tests, lint and type checks with `uv run`, `poetry run` or `pdm run`.
+- Wrapper scripts that package managers install (Homebrew, volta, asdf, mise, pipx, pyenv, nvm, bun, Nix) are not taken for stand-in reviewer CLIs.
+- The release bill of materials carries a package URL and the tool that made it, is checked for the fields CycloneDX 1.6 requires before it is written, and `SHA256SUMS` is attested with the other two files.
+- `flow review all` lists one problem once when two reviewers anchor it up to 10 lines apart and quote the same code, not only within 3 lines.
+- `flow review all` starts only as many reviewers as `review_budget_usd` has room for, judged by what a review in this flow has cost so far, so one batch run at once cannot overshoot it.
+- The README's post-install step finds the skills folder itself and installs agents and hooks for the same harnesses.
+- Flutter widgets and screens, SwiftUI views, Jetpack Compose screens and Android layouts count as UI files, so a change to one needs a screenshot, recording or passing e2e run like a web page does.
+- Migration explores one or two small flows itself rather than starting subagents; greenfield and migration have anti-rationalization tables like flow's.
+- CI and release no longer run the eval dry run a second time: `tests/run.py` already runs it, gate attacks included.
+- `--live-review` can smoke-test `agy` as well as `claude` and `codex`. README and CHANGELOG drift fixed (the `azure` tracker, the subagents' tools, the explorer's model).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
@@ -55,7 +91,7 @@ All changes that matter to someone who uses these skills. Versions follow [Seman
 - Dedicated `references/audit-guide.md` and automatic `.flow/proof.json` run summaries in `--mode audit` prompts so Audit checks goal completion and real proof rather than duplicating Review.
 - Round-2+ review prompts include previously rejected findings (as untrusted context to verify) to reduce review oscillation.
 - `flow doctor` (runtime, git, settings, and optional CLI check), `flow status` (session resumption with current stage, completed gates, open findings, and next stage file), and `flow summary` (session telemetry).
-- Context-scoped Q4 2026 subagents in `agents/`: read-only `triplepstack-reviewer` & `triplepstack-auditor` (`omitClaudeMd: true`, `effort: high`, `maxTurns: 15`), fast read-only `triplepstack-explorer` (`model: haiku`, `effort: low`, `maxTurns: 12`), and worktree-isolated `triplepstack-worker` (`isolation: worktree`, `effort: medium`, `maxTurns: 25`), with single-agent-first orchestration and zero persona/praise slop.
+- Context-scoped Q4 2026 subagents in `agents/`: read-only `triplepstack-reviewer` & `triplepstack-auditor` (`omitClaudeMd: true`, `effort: high`, `maxTurns: 15`), fast read-only `triplepstack-explorer` (`effort: low`, `maxTurns: 12`; it runs on the session's model), and worktree-isolated `triplepstack-worker` (`isolation: worktree`, `effort: medium`, `maxTurns: 25`), with single-agent-first orchestration and zero persona/praise slop.
 - Four new version-aware stack flavors with 24 advisory checks: **React** (`19.3.1`), **Next.js** (`16.5.2`), **Go** (`1.26`, detected from `go.mod`), and **FastAPI** (`0.168.4`).
 - Immutable `.flow/baseline.json` written by `flow start` to prevent silent downgrades of `kind`, `checks`, `risk`, `size`, `stages`, `base`, or `tickets` in `brief.json`.
 - AAIF `agentskills.io` `license: MIT` and `compatibility:` frontmatter on all three `SKILL.md` files (verified by `tools/release.py check`) and `<untrusted_goal>`/`<untrusted_diff>` XML delimiters in review/audit prompts.

@@ -41,7 +41,7 @@ Play the flows back and ask "What is wrong or missing here?" Set `confirmed` onl
 
 One flow at a time, following `explore.md`. End each with `mig check F1`.
 
-Whenever your tool supports subagents, explore each flow in a fresh read-only subagent (`triplepstack:triplepstack-explorer` in Claude Code). With three flows or more, offer to run up to three at a time. Give each subagent only: the path of the old project, its flow and that flow's entries from `map.json`, and the questions from `explore.md`; ask it for every rule, caveat and finding with its `file:line` and quote, as many lines as that takes. Subagents never write files: you write `.migration/flows/<ID>.json` from what each one returns, open the quoted lines yourself to check them, then run `mig check <ID>`.
+With one or two flows whose entries fit in a few files, explore them yourself: a subagent costs more than it saves there. Otherwise, whenever your tool supports subagents, explore each flow in a fresh read-only subagent (`triplepstack:triplepstack-explorer` in Claude Code). With three flows or more, offer to run up to three at a time. Give each subagent only: the path of the old project, its flow and that flow's entries from `map.json`, and the questions from `explore.md`; ask it for every rule, caveat and finding with its `file:line` and quote, as many lines as that takes. Subagents never write files: you write `.migration/flows/<ID>.json` from what each one returns, open the quoted lines yourself to check them, then run `mig check <ID>`.
 
 ## 4. Decide
 
@@ -63,6 +63,15 @@ Then ask: "Do you want these in Linear, in Jira, in GitHub Issues, in GitLab Iss
 Wait for an explicit yes from the user to the exact list and place that `mig export` prints before creating issues—never run `--go <code>` in the same turn without waiting for their answer. Afterwards give the links, and say what is still undecided or was never reproduced.
 
 End with how to build the first one: `triplepstack-flow <first key>`.
+
+## Anti-rationalization
+
+| Temptation | Required action |
+|---|---|
+| "The comment says what this does." | Read the code: comments can be wrong. Quote the lines that do it. |
+| "This path is obviously dead code." | Show nothing calls it (routes, jobs, imports, reflection) or ask the user. Never drop it on a guess. |
+| "I read it, so the bug is real." | Say "not reproduced" unless you ran it safely and saw it. |
+| "The user will agree with this rule." | Nothing is decided until they say so in step 4. |
 
 ## Rules
 

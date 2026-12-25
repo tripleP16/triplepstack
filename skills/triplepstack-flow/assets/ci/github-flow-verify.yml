@@ -12,7 +12,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     env:
-      TRIPLEPSTACK_REF: v0.3.0  # replace with the full commit SHA of the release you checked
+      TRIPLEPSTACK_REF: ""  # the full 40-character commit SHA of the release you checked; a tag or branch can move
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,9 +23,14 @@ jobs:
       # The project's own setup goes here, for example: npm ci, pip install -r requirements.txt, go mod download.
       - name: Fetch triplepstack at a pinned ref
         run: |
+          if ! printf '%s' "$TRIPLEPSTACK_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "Set TRIPLEPSTACK_REF to the full commit SHA of the triplepstack release you checked, not a tag or branch." >&2
+            exit 1
+          fi
           git init -q "$RUNNER_TEMP/triplepstack"
           git -C "$RUNNER_TEMP/triplepstack" fetch -q --depth 1 https://github.com/tripleP16/triplepstack "$TRIPLEPSTACK_REF"
           git -C "$RUNNER_TEMP/triplepstack" checkout -q FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/triplepstack" rev-parse HEAD)" = "$TRIPLEPSTACK_REF"
       - name: Rerun the locked checks on the commit
         run: python3 "$RUNNER_TEMP/triplepstack/skills/triplepstack-flow/scripts/flow.py" verify --json "$RUNNER_TEMP/flow-verify.json"
       - if: always()

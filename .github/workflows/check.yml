@@ -27,8 +27,7 @@ jobs:
         with:
           node-version: "24"
       - run: python tools/release.py check
-      - run: python tests/run.py
-      - run: python evals/run_eval.py --dry-run
+      - run: python tests/run.py   # test_evals runs the eval dry run and the gate attacks
   lint:
     runs-on: ubuntu-latest
     steps:

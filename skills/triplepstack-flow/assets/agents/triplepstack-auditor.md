@@ -23,6 +23,11 @@ disallowedTools:
   - write_file
   - edit_file
   - call_mcp_tool
+  - run_workflow
+  - invoke_subagent
+  - browser_subagent
+  - Task
+  - Agent
 omitClaudeMd: true
 effort: high
 maxTurns: 15

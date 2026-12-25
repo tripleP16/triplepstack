@@ -13,9 +13,7 @@ GUARD = Path(__file__).resolve().parent / "guard.py"
 # File tools, shells and every MCP tool: the guard itself decides, case-insensitively, which MCP tools write to a
 # tracker or code host, so a server named in mixed case (claude_ai_Linear) or a new one still reaches it.
 CLAUDE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Bash|mcp__.*"
-AGY_MATCHER = (
-    "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|view_file|read_file|grep_search|run_command|call_mcp_tool|mcp_.*"
-)
+AGY_MATCHER = "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|view_file|read_file|grep_search|run_command|run_workflow|call_mcp_tool|mcp_.*"
 # Codex names its tools differently by version and surface; the Claude names cover its compatibility layer.
 CODEX_MATCHER = "shell|exec_command|local_shell|unified_exec|apply_patch|read_file|write_file|Bash|Write|Edit|Read|Grep|mcp__.*"
 # Antigravity's tool names: the IDE's (view_file, write_to_file, ...) and the CLI's (read_file, write_file, edit_file).
@@ -29,6 +27,8 @@ AGY_TOOLS = {
 }
 # No subagent changes trackers or code hosts: the main session asks the user first.
 AGY_DENIED_ALWAYS = ["call_mcp_tool"]
+# A read-only subagent runs no code and starts no other agent, which could do what it may not.
+AGY_DENIED_READ_ONLY = ["run_workflow", "invoke_subagent", "browser_subagent"]
 
 
 def _guard_command(guard_path=None):
@@ -199,6 +199,8 @@ def agent_for(target, text):
     if target == "antigravity":
         tools = [native for t in allowed for native in AGY_TOOLS[t]]
         denied = [native for t in ("Write", "Edit", "Bash") if t not in allowed for native in AGY_TOOLS[t]] + AGY_DENIED_ALWAYS
+        if read_only:
+            denied += AGY_DENIED_READ_ONLY
         header += "subagent: true\ntools:\n" + "".join(f"  - {t}\n" for t in tools)
         header += "disallowedTools:\n" + "".join(f"  - {t}\n" for t in denied)
         if fields.get("maxTurns"):

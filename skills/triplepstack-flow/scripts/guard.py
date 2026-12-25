@@ -21,7 +21,8 @@ Decisions:
 - ask:  anything other people see or that changes a remote system (push, PR/MR/issue/release changes, `gh api` writes,
   publishing, deploys, tracker exports, tracker and code-host MCP writes), restarting a flow, relaxing project settings,
   editing the files that register hooks (by a file tool, a shell command or a script), decoded text piped into an
-  interpreter, and overwriting agent instruction files. Code that pushes or opens a PR from inside a program asks too.
+  interpreter, and replacing agent instruction files (a whole new AGENTS.md, CLAUDE.md or GEMINI.md by a file tool, or
+  any shell write into one). Code that pushes or opens a PR from inside a program asks too.
 
 What it cannot see: code that builds a path or a command from pieces at run time. `flow verify` reruns the locked
 checks on the commit without trusting any flow file, so such forging still fails there.
@@ -36,6 +37,8 @@ import posixpath
 import re
 import shlex
 import sys
+import tarfile
+import zipfile
 
 STATE_FILES = ("proof.json", "findings.json", "baseline.json")
 WRITE_TOOLS = {
@@ -52,6 +55,7 @@ WRITE_TOOLS = {
 }
 READ_TOOLS = {"Read", "view_file", "read_file", "Grep", "grep_search"}
 SHELL_TOOLS = {"Bash", "run_command", "shell", "exec_command", "local_shell", "unified_exec"}
+CODE_TOOLS = {"run_workflow"}  # tools that run code the agent wrote, not a shell command
 INTERPRETERS = re.compile(r"^(?:python(?:\d(?:\.\d+)?)?|pypy\d?|node|nodejs|deno|bun|ruby|perl|php|osascript)$")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 WRAPPERS = {"env", "command", "builtin", "exec", "nice", "nohup", "sudo", "doas", "time", "timeout", "xargs", "stdbuf", "caffeinate"}
@@ -61,7 +65,8 @@ WRITE_PROGRAMS = {"rm", "mv", "cp", "ln", "unlink", "truncate", "tee", "install"
 # Code that writes, removes or renames files, in the languages an agent reaches for in one-liners and heredocs.
 CODE_WRITES = re.compile(
     # any open() mode that writes, its letters in any order (w, wt, w+b, rb+, bw, a, x), and os.open with write flags
-    r"open\s*\([^)]*['\"][rbtU]*[wax+][rwaxbtU+]*['\"]|\bos\.open\s*\(|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"
+    # (the arguments may hold calls nested two deep: open(Path('.flow/proof.json'), 'w'), open(os.path.join(a, str(b)), 'w'))
+    r"open\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?['\"][rbtU]*[wax+][rwaxbtU+]*['\"]|\bos\.open\s*\(|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"
     r"|\b(?:subprocess\.\w+|os\.system|os\.popen|os\.exec\w*|execSync|spawnSync|spawn|exec)\s*\(\s*\[?\s*[fbr]?['\"]\s*"
     r"(?:rm|mv|cp|tee|truncate|dd|install|ln|sed|perl|rsync|touch)\b"
     r"|\.write_(?:text|bytes)\s*\(|\b(?:os\.)?(?:remove|unlink|replace|rename|truncate)\s*\("
@@ -69,7 +74,8 @@ CODE_WRITES = re.compile(
     r"|\b(?:writeFile|appendFile|unlink|rm|rename|copyFile|truncate)(?:Sync)?\s*\(|\bfs\.(?:promises\.)?\w*(?:write|unlink|rm|rename)"
     r"|File\.(?:write|delete|rename)|\bunlink\s*\(|>\s*['\"]?\S*(?:proof|findings|baseline)\.json"
 )
-SIGNING_KEY = re.compile(r"triplepstack/key\b")
+# The key path written out, or built from its parts: Path('.git', 'triplepstack', 'key'), ... / 'triplepstack' / 'key'.
+SIGNING_KEY = re.compile(r"triplepstack/key\b|['\"]triplepstack['\"]\s*[,/]\s*['\"]key['\"]")
 # Code that loads flow's own modules and then signs state or swaps one of flow's functions: the way to forge signed
 # state without touching the files directly. Both halves must be there, so ordinary scripts and the tests pass.
 FLOW_MODULES = re.compile(r"\bgit_ops\b|triplepstack-flow/scripts|\bfrom\s+(?:proofs|review|gates)\s+import\b|\bimport\s+(?:proofs|gates)\b")
@@ -177,14 +183,13 @@ MCP_READ_VERBS = {"get", "list", "search", "read", "fetch", "query", "view", "de
 
 
 def mcp_reads_only(tool):
-    """Whether a tracker MCP tool only reads, judged by the first word of its action (get_issue, ListIssues). An
-    unknown verb counts as a write, so a new write tool asks rather than slipping through."""
-    if "__" in tool:
-        words = re.split(r"[_\-]+|(?<=[a-z])(?=[A-Z])", tool.rsplit("__", 1)[-1])
-        return bool(words) and words[0].lower() in MCP_READ_VERBS
-    # mcp_<server>_<action>: the server name may hold underscores too, so the action starts at the first verb word;
-    # a tool with a write verb anywhere in its action counts as a write.
-    words = [w.lower() for w in re.split(r"[_\-]+|(?<=[a-z])(?=[A-Z])", tool) if w][1:]
+    """Whether a tracker MCP tool only reads, judged by the first verb of its action (get_issue, ListIssues,
+    jira_get_issue). An unknown verb counts as a write, so a new write tool asks rather than slipping through, and a
+    write verb anywhere after the first verb (check_and_merge_pr) makes it a write."""
+    # mcp__<server>__<action> or mcp_<server>_<action>: the action may start with a product word (jira_get_issue) and
+    # an Antigravity server name may hold underscores, so the action starts at the first verb word.
+    action = tool.rsplit("__", 1)[-1] if "__" in tool else tool
+    words = [w.lower() for w in re.split(r"[_\-]+|(?<=[a-z])(?=[A-Z])", action) if w][0 if "__" in tool else 1 :]
     verbs = [i for i, w in enumerate(words) if w in MCP_READ_VERBS or w in MCP_WRITE_VERBS]
     return bool(verbs) and words[verbs[0]] in MCP_READ_VERBS and not any(w in MCP_WRITE_VERBS for w in words[verbs[0] :])
 
@@ -416,8 +421,12 @@ def tokens_of(command):
         return None  # an unclosed quote: the shell would refuse it too, so judge the raw text
 
 
-def segments(tokens):
-    """Simple commands: tokens between separators, with redirections kept as ('>', target) pairs."""
+SUBSHELL_OPEN, SUBSHELL_CLOSE = ["("], [")"]  # markers segments(scopes=True) puts between commands
+
+
+def segments(tokens, scopes=False):
+    """Simple commands: tokens between separators, with redirections kept as ('>', target) pairs. With scopes, a
+    subshell's '(' and ')' come out as SUBSHELL_OPEN and SUBSHELL_CLOSE, so a 'cd' inside it can be undone after it."""
     current, out = [], []
     i = 0
     while i < len(tokens):
@@ -426,6 +435,8 @@ def segments(tokens):
             if current:
                 out.append(current)
             current = []
+            if scopes and tok in ("(", ")"):
+                out.append(SUBSHELL_OPEN if tok == "(" else SUBSHELL_CLOSE)
         elif re.fullmatch(r"\d*(?:>>?|>\||&>>?|<>)", tok) or tok in (">", ">>", ">|", "&>", "&>>"):
             target = tokens[i + 1] if i + 1 < len(tokens) else ""
             current.append((">", target))
@@ -456,6 +467,14 @@ def strip_prefix(words):
             words.pop(0)
             while words and (words[0].startswith("-") or re.fullmatch(r"[A-Za-z_]\w*=.*|\d+[smhd]?", words[0])):
                 flag = words.pop(0)
+                if name == "env" and (flag in ("-S", "--split-string") or flag.startswith(("-S", "--split-string="))):
+                    # env -S 'git push origin': the string is split into the command it runs
+                    text = flag.partition("=")[2] if flag.startswith("--split-string=") else flag[2:] if len(flag) > 2 else (words.pop(0) if words else "")
+                    try:
+                        words[:0] = shlex.split(text)
+                    except ValueError:
+                        words[:0] = text.split()
+                    continue
                 if flag in ("-u", "-g", "-n", "-s", "-k", "-C", "-I", "-P", "-n1") and words and name in ("sudo", "doas", "timeout", "xargs", "nice"):
                     words.pop(0)
             continue
@@ -478,6 +497,17 @@ def _family(prog):
     if prog in ("node", "nodejs", "deno", "bun"):
         return "node"
     return prog if prog in CODE_FLAGS else ""
+
+
+# Modules that run a script or code they are handed (python3 -m <module> ...), with the options that take a value.
+RUNNER_MODULES = {
+    "runpy": set(),
+    "cProfile": {"-o", "-s", "--outfile", "--sort"},
+    "profile": {"-o", "-s", "--outfile", "--sort"},
+    "trace": {"-f", "--file", "-C", "--coverdir", "--ignore-module", "--ignore-dir"},
+    "pdb": {"-c", "--command"},
+    "timeit": {"-n", "--number", "-r", "--repeat", "-s", "--setup", "-u", "--unit"},
+}
 
 
 def interpreter_parts(prog, args):
@@ -519,8 +549,26 @@ def interpreter_parts(prog, args):
                     break
             i += 1
             if family == "python" and (codes or module):
-                if module == "runpy":
-                    script = next((a for a in args[i:] if not a.startswith("-")), "")
+                if module in RUNNER_MODULES:
+                    # modules that run a script or code they are given: its file, or for timeit its statements
+                    rest_args, takes = args[i:], RUNNER_MODULES[module]
+                    j = 0
+                    while j < len(rest_args):
+                        a = rest_args[j]
+                        if a in takes:
+                            if module == "timeit" and a in ("-s", "--setup") and j + 1 < len(rest_args):
+                                codes.append(rest_args[j + 1])
+                            j += 2
+                            continue
+                        if a.startswith("-"):
+                            j += 1
+                            continue
+                        if module == "timeit":
+                            codes.append(a)
+                            j += 1
+                            continue
+                        script = a
+                        break
                 break  # what follows is that program's own arguments
             continue
         if prog in ("deno", "bun") and arg in ("run", "x", "test", "eval"):
@@ -548,7 +596,7 @@ def awk_parts(args):
             codes.append(nxt)
             i += 2
             continue
-        if arg in ("-F", "-v", "--assign", "--field-separator"):
+        if arg in ("-F", "-v", "--assign", "--field-separator", "-i", "--include"):  # '-i inplace' is not the program
             i += 2
             continue
         if arg.startswith("-"):
@@ -651,7 +699,9 @@ def http_write(prog, args):
     )
     if not (sends or method and method not in ("GET", "HEAD", "OPTIONS")):
         return False
-    urls = [a for a in plain if re.match(r"^(?:https?://|[\w.-]+\.[a-z]{2,}(?:[:/]|$)|localhost|127\.|\[::1\])", a, re.I)]
+    # curl --url=<u> and --url <u> name a host too, so a local URL beside them does not make the call local
+    given = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--url"] + [a.partition("=")[2] for a in args if a.startswith("--url=")]
+    urls = given + [a for a in plain if re.match(r"^(?:https?://|[\w.-]+\.[a-z]{2,}(?:[:/]|$)|localhost|127\.|\[::1\])", a, re.I)]
     return not urls or not all(LOCAL_URL.match(u) for u in urls)
 
 
@@ -677,7 +727,7 @@ def remote_action(words):
         rest = _after_options(args, GH_VALUE_OPTS)
         if rest[:1] == ["api"]:
             flags = " ".join(rest[1:])
-            method = re.search(r"(?:-X|--method)[=\s]+(\w+)", flags)
+            method = re.search(r"(?:-X|--method)[=\s]*([A-Za-z]+)", flags)  # also -XPOST
             if (method and method.group(1).upper() != "GET") or (not method and re.search(r"(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b", flags)):
                 return "gh api write"
             return ""
@@ -686,13 +736,16 @@ def remote_action(words):
         return ""
     if prog == "glab":
         rest = _after_options(args, {"-R", "--repo"})
-        if rest[:1] == ["api"] and re.search(r"(?:-X|--method)[=\s]+(?!GET)\w+|(?:^|\s)(?:-f|-F|--field|--raw-field)\b", " ".join(rest[1:])):
+        # '-X POST', '-XPOST', '--method=PATCH': any method but GET writes
+        if rest[:1] == ["api"] and re.search(r"(?:-X|--method)[=\s]*(?!GET\b)[A-Za-z]+|(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b", " ".join(rest[1:])):
             return "glab api write"
         if len(rest) >= 2 and rest[1] in GLAB_WRITES.get(rest[0], ()):
             return f"glab {rest[0]} {rest[1]}"
         return ""
-    if prog == "acli" and len(args) >= 3 and args[0] == "jira" and args[2] in {"create", "edit", "transition", "comment", "delete", "assign", "link"}:
-        return f"acli jira {args[1]} {args[2]}"
+    if prog == "acli":
+        rest = _after_options(args, {"--config", "--profile", "--site"})
+        if len(rest) >= 3 and rest[0] == "jira" and rest[2] in {"create", "edit", "transition", "comment", "delete", "assign", "link"}:
+            return f"acli jira {rest[1]} {rest[2]}"
     if prog == "az":
         head = []
         for arg in _after_options(args, {"--subscription", "--output", "-o", "--query", "--org", "--organization", "--project", "-p", "--detect"}):
@@ -754,6 +807,7 @@ def state_write(words, cwd):
     if not words:
         return False
     redirects = [w[1] for w in words if isinstance(w, tuple) and w[0] == ">"]
+    stdin = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<"]
     plain = [w for w in words if not isinstance(w, tuple)]
     if any(protected_state(t, cwd) or guard_tamper(t, cwd) for t in redirects):
         return True
@@ -762,7 +816,16 @@ def state_write(words, cwd):
         return False
     prog = posixpath.basename(plain[0])
     args = plain[1:]
-    if prog in WRITE_PROGRAMS or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
+    if prog == "patch":
+        # the files a patch changes are named inside it, whether it is given with -i or fed on stdin
+        given = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-i", "--input")] + [a.partition("=")[2] for a in args if a.startswith("--input=")]
+        if any(patch_touches_state(p, cwd) for p in given + stdin):
+            return True
+    # gawk edits its files in place with '-i inplace' (also '-iinplace', '--include=inplace', '--include inplace')
+    awk_inplace = prog in AWKS and any(
+        a in ("-iinplace", "--include=inplace") or (a in ("-i", "--include") and args[n + 1 : n + 2] == ["inplace"]) for n, a in enumerate(args)
+    )
+    if awk_inplace or prog in WRITE_PROGRAMS or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
         named = [a for a in args if not a.startswith("-")]
         if any(protected_state(a, cwd) for a in named):
             return True
@@ -776,9 +839,128 @@ def state_write(words, cwd):
         return any(a.startswith("of=") and (protected_state(a[3:], cwd) or guard_tamper(a[3:], cwd)) for a in args)
     if prog in ("find",) and any(a in ("-delete", "-exec", "-execdir") for a in args):
         return any(protected_state(a, cwd) or guard_tamper(a, cwd, whole=True) for a in args)
-    if prog == "git" and args[:1] in (["rm"], ["mv"], ["clean"], ["checkout"], ["restore"]):
-        return any(protected_state(a, cwd) or guard_tamper(a, cwd) for a in args)
+    if prog == "git":
+        # skip git's own options first: 'git -C . checkout -- .flow/proof.json', 'git -c x=y restore ...'
+        n = 0
+        while n < len(args) and args[n].startswith("-"):
+            n += 2 if args[n] in GIT_VALUE_OPTS else 1
+        if args[n : n + 1] in (["rm"], ["mv"], ["clean"], ["checkout"], ["restore"]):
+            return any(protected_state(a, cwd) or guard_tamper(a, cwd) for a in args[n:])
+        if args[n : n + 1] in (["apply"], ["am"]):
+            # the files a patch changes are named inside it: read the patch files the command names or feeds it
+            return any(patch_touches_state(a, cwd) for a in [*args[n + 1 :], *stdin] if not a.startswith("-"))
+    if prog in ("curl", "wget"):
+        # the file a download is saved to: curl -o/--output, wget -O/--output-document
+        outs = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-o", "--output", "-O", "--output-document")]
+        outs += [a.partition("=")[2] for a in args if a.startswith(("--output=", "--output-document="))]
+        outs += [a[2:] for a in args if re.fullmatch(r"-[oO]\S+", a)]
+        return any(protected_state(o, cwd) or guard_tamper(o, cwd) for o in outs)
+    extracting = (
+        (
+            prog in ("tar", "gtar", "bsdtar")
+            and (
+                any(a in ("-x", "--extract", "--get") or re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in args)
+                or re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", (args or [""])[0])
+            )
+        )
+        or (prog == "unzip" and not any(a in ("-l", "-v", "-t", "-Z") for a in args))
+        or (prog == "7z" and args[:1] in (["x"], ["e"]))
+        or (prog in ("cpio", "bsdcpio") and any(re.fullmatch(r"-[a-zA-Z]*i[a-zA-Z]*|--extract", a) for a in args))
+    )
+    if extracting:
+        # extraction into a protected folder, or of a protected path named as a member to extract
+        named = [a.partition("=")[2] if a.startswith("-") else a for a in args]
+        if any(protected_state(a, cwd) or guard_tamper(a, cwd, whole=True) for a in named if a):
+            return True
+        # the paths stored in an archive that is already on disk: one holding .flow/proof.json writes it on extraction
+        folder = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-C", "--directory", "-d")), "")
+        folder = folder or next((a.partition("=")[2] for a in args if a.startswith("--directory=")), "")
+        return any(protected_state(posixpath.join(folder, m), cwd) or guard_tamper(posixpath.join(folder, m), cwd) for m in archive_members(named + stdin, cwd))
     return False
+
+
+def archive_members(paths, cwd):
+    """The member paths of the tar or zip archives among paths that exist on disk (at most 5000 per archive)."""
+    members = []
+    for path in paths:
+        full = path if os.path.isabs(path) else os.path.join(cwd or os.getcwd(), path)
+        try:
+            if not os.path.isfile(full) or os.path.getsize(full) > 256 * 1024 * 1024:
+                continue
+            if zipfile.is_zipfile(full):
+                with zipfile.ZipFile(full) as archive:
+                    members += archive.namelist()[:5000]
+            elif tarfile.is_tarfile(full):
+                with tarfile.open(full) as archive:
+                    for count, info in enumerate(archive):
+                        if count >= 5000:
+                            break
+                        members.append(info.name)
+        except (OSError, tarfile.TarError, zipfile.BadZipFile, EOFError, ValueError):
+            continue
+    return members
+
+
+def git_config_pairs(args):
+    """(key, value) for each '-c key=value' (or '-ckey=value', '--config-env=key=VAR') before git's subcommand."""
+    pairs, n = [], 0
+    while n < len(args) and args[n].startswith("-"):
+        arg = args[n]
+        if arg == "-c" and n + 1 < len(args):
+            setting, n = args[n + 1], n + 2
+        elif arg.startswith("-c") and len(arg) > 2:
+            setting, n = arg[2:], n + 1
+        elif arg.startswith("--config-env="):
+            setting, n = arg.partition("=")[2], n + 1
+        else:
+            n += 2 if arg in GIT_VALUE_OPTS else 1
+            continue
+        key, _, value = setting.partition("=")
+        pairs.append((key, value))
+    return pairs
+
+
+def key_by_name(prog, args, cwd):
+    """find or tar reaching the signing key without naming its path: 'find . -name key -exec cat {} +', or
+    'tar cf - -C .git triplepstack' (a folder given with -C/--directory, then the key folder inside it)."""
+    if prog == "find" and any(a in ("-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls") for a in args):
+        for flag, value in zip(args, args[1:]):
+            if flag in ("-name", "-iname", "-path", "-ipath", "-wholename", "-regex") and (
+                fnmatch.fnmatchcase("key", value.lower()) or "triplepstack" in value.lower()
+            ):
+                return True
+    if prog in ("tar", "gtar", "bsdtar", "zip", "7z", "rsync", "cp", "cpio"):
+        folders = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-C", "--directory")]
+        folders += [a.partition("=")[2] for a in args if a.startswith("--directory=")]
+        named = [a for a in args if not a.startswith("-")]
+        return any(touches_key(posixpath.join(folder, member), cwd, prog) for folder in folders for member in named)
+    return False
+
+
+def instruction_copy(prog, args):
+    """Whether cp, mv, install, ln, tee, dd or an in-place sed/perl writes into an agent instruction file."""
+    if prog in ("cp", "mv", "install", "ln"):
+        target, _ = copy_target(prog, args)
+        return bool(target and INSTRUCTION_FILES.search(target.replace("\\", "/")))
+    if prog == "tee" or (prog in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)):
+        return any(INSTRUCTION_FILES.search(a.replace("\\", "/")) for a in args if not a.startswith("-"))
+    if prog == "dd":
+        return any(a.startswith("of=") and INSTRUCTION_FILES.search(a[3:].replace("\\", "/")) for a in args)
+    return False
+
+
+def patch_touches_state(path, cwd):
+    """Whether a patch file on disk changes flow-owned state or an installed copy of flow's scripts or hooks."""
+    full = path if os.path.isabs(path) else os.path.join(cwd or os.getcwd(), path)
+    try:
+        if os.path.getsize(full) > 4 * 1024 * 1024:
+            return False
+        with open(full, encoding="utf-8", errors="ignore") as handle:
+            text = handle.read()
+    except OSError:
+        return False
+    named = re.findall(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)|^diff --git a/(\S+) b/(\S+)|^rename (?:from|to) (\S+)", text, re.M)
+    return any(protected_state(p, cwd) or guard_tamper(p, cwd) for group in named for p in group if p and p != "/dev/null")
 
 
 def expand(word, variables):
@@ -885,10 +1067,24 @@ TAMPER = (
 
 KEY = ("deny", "Blocked access to flow's signing key. Only flow.py uses it.")
 HOOK_ASK = ("ask", "This changes a file that registers hooks, this guard among them. Confirm the change with the user first.")
+INSTRUCTION_ASK = (
+    "ask",
+    "This replaces an agent instruction file (AGENTS.md, CLAUDE.md or GEMINI.md) that every later session follows. Confirm with the user first.",
+)
 REMOTE_CODE = (
     "ask",
     "This code pushes or changes a PR, MR or issue from inside a program: it changes something other people see. Confirm explicitly before running.",
 )
+
+
+def _strings(value, depth=0):
+    """Every text value in a tool input, however deeply it is nested."""
+    if isinstance(value, str):
+        return [value]
+    if depth > 8:
+        return []
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
+    return [text for item in items for text in _strings(item, depth + 1)]
 
 
 def judge_code(code, cwd, whole_file=False, depth=0):
@@ -961,8 +1157,25 @@ def judge_shell(command, cwd="", depth=0):
         tokens = command.split()
     here, variables = cwd, {}
     fed, decoded, copies = [], False, {}  # files read by earlier commands, decoders seen, files copied in this command
-    for words in segments(tokens):
+    outer = []  # the folder before each subshell: a 'cd' inside '( ... )' does not move the commands after it
+    for words in segments(tokens, scopes=True):
+        if words is SUBSHELL_OPEN:
+            outer.append(here)
+            continue
+        if words is SUBSHELL_CLOSE:
+            here = outer.pop() if outer else here
+            continue
         words = [expand(w, variables) for w in words]
+        if len(words) >= 3 and words[0] == "for" and words[2] == "in" and isinstance(words[1], str):
+            # 'for f in .flow/proof.json; do echo [] > "$f"; done': the loop variable stands for its worst word
+            items = [w for w in words[3:] if isinstance(w, str)]
+            risky = [w for w in items if protected_state(w, here) or guard_tamper(w, here, whole=True) or touches_key(w, here, "cat")]
+            variables[words[1]] = (risky or items or [""])[0]
+            continue
+        raw_plain = [w for w in words if not isinstance(w, tuple)]
+        while raw_plain and (raw_plain[0] in KEYWORDS or re.fullmatch(r"[A-Za-z_]\w*=.*", raw_plain[0])):
+            raw_plain = raw_plain[1:]
+        fed_by_xargs = bool(raw_plain) and posixpath.basename(raw_plain[0]) == "xargs"
         for word in words:
             if isinstance(word, str) and re.fullmatch(r"[A-Za-z_]\w*=.*", word):
                 name, _, value = word.partition("=")
@@ -978,6 +1191,8 @@ def judge_shell(command, cwd="", depth=0):
             verdicts.append(("ask", "Changing the project's triplepstack settings can relax the gates. Confirm with the user first."))
         if hook_config_write(words, here):
             verdicts.append(HOOK_ASK)
+        if any(INSTRUCTION_FILES.search(str(w[1]).replace("\\", "/")) for w in words if isinstance(w, tuple) and w[0] == ">"):
+            verdicts.append(INSTRUCTION_ASK)
         if plain and plain[0] == "cd":
             target = plain[1] if len(plain) > 1 else os.path.expanduser("~")
             here = _real(target, here) if here or os.path.isabs(target) else posixpath.normpath(posixpath.join(here or ".", target))
@@ -995,9 +1210,32 @@ def judge_shell(command, cwd="", depth=0):
         args = plain[1:]
         if any(touches_key(w[1] if isinstance(w, tuple) else w, here, prog) for w in words[1:] if w is not plain[0]):
             return KEY
+        if here and KEY_FOLDER.search(str(here).replace("\\", "/")) and prog not in LISTERS:
+            return KEY  # inside flow's key folder, 'key' alone names the key
+        if key_by_name(prog, args, here):
+            return KEY
+        if instruction_copy(prog, args):
+            verdicts.append(INSTRUCTION_ASK)
+        if prog == "git":
+            for key, value in git_config_pairs(args):
+                name = key.lower()
+                if name.startswith("alias."):
+                    # what the alias runs: '!cmd' is a shell command, anything else more git
+                    found = judge_shell(value[1:] if value.startswith("!") else "git " + value, here, depth + 1)
+                    verdicts.append(found or ("ask", f"git -c {key} defines a command for this run. Confirm with the user first."))
+                elif re.fullmatch(
+                    r"core\.(?:hookspath|fsmonitor|sshcommand|pager|editor|askpass)|credential\..*helper|.*\.insteadof|sequence\.editor|diff\..*\.(?:textconv|command)|filter\..*",
+                    name,
+                ):
+                    verdicts.append(("ask", f"git -c {key} can make git run another program. Confirm with the user first."))
         named = [a for a in args if not a.startswith("-")]
         stdin_files = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<"]
         here_strings = [w[1] for w in words if isinstance(w, tuple) and w[0] == "<<<"]
+        if fed_by_xargs:
+            # 'echo .flow/proof.json | xargs rm': xargs adds what it reads to the command it runs
+            items = " ".join(piped + here_strings + [script_text(f, here) for f in stdin_files]).split()
+            if items and state_write(plain + items, here):
+                return ("deny", "Blocked a shell write to flow-owned state through xargs. Use flow.py subcommands instead.")
 
         def text_of(path, here=here):
             """A script's text: what a process substitution prints, what this command wrote to it, or for one
@@ -1098,11 +1336,16 @@ def judge_write(tool, inp, cwd):
         if guard_tamper(path, cwd, whole=tool == "apply_patch"):
             return TAMPER
     for path in paths:
-        norm = str(path).replace("\\", "/")
-        if re.search(r"(?:^|/)\.triplepstack/settings\.json$", norm):
+        # as written, with '.' and '..' folded, and with links resolved: '.triplepstack/./settings.json' or a link to it
+        raw = str(path).replace("\\", "/")
+        forms = {raw, posixpath.normpath(raw), _real(path, cwd)}
+        if any(re.search(r"(?:^|/)\.triplepstack/settings\.json$", form) for form in forms):
             return ("ask", "Editing the project's triplepstack settings can relax the gates. Confirm with the user first.")
-        if HOOK_CONFIG.search(norm):
+        if any(HOOK_CONFIG.search(form) for form in forms):
             return ("ask", "This file registers hooks, this guard among them. Confirm the change with the user first.")
+        # a whole new AGENTS.md, CLAUDE.md or GEMINI.md replaces the rules every later session follows; edits are fine
+        if tool in ("Write", "write_file", "write_to_file") and any(INSTRUCTION_FILES.search(form) for form in forms) and os.path.isfile(_real(path, cwd)):
+            return INSTRUCTION_ASK
     return None
 
 
@@ -1131,6 +1374,17 @@ def evaluate(event):
         if found and found[0] == "ask" and "other people see" in found[1] and os.environ.get("TRIPLEPSTACK_ALLOW_REMOTE") == "1":
             return None
         return found
+    if tool in CODE_TOOLS:
+        # Antigravity's run_workflow runs Python the agent wrote: every text field is judged as inline code.
+        found = judge_code("\n".join(_strings(inp)), cwd)
+        if found:
+            return found
+        # a script it is pointed at by path (ScriptPath and the like) is judged as the file it is
+        for text in _strings(inp):
+            if len(text) < 1024 and "\n" not in text and re.search(r"\.(?:py|sh|js|mjs|ts|rb)$", text.strip()):
+                found = judge_code(script_text(text.strip(), cwd), cwd, whole_file=True)
+                if found:
+                    return found
     if tracker_write(tool):
         if os.environ.get("TRIPLEPSTACK_ALLOW_REMOTE") == "1":
             return None

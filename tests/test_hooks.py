@@ -121,7 +121,7 @@ class AntigravityGuardHook(unittest.TestCase):
         self.assertIn("  - view_file", head)
         self.assertNotIn("  - Read", head)
         self.assertIn("  - read_file", head.split("disallowedTools:")[0], "the Antigravity CLI reads with read_file")
-        for denied in ("write_to_file", "write_file", "replace_file_content", "edit_file", "run_command", "call_mcp_tool"):
+        for denied in ("write_to_file", "write_file", "replace_file_content", "edit_file", "run_command", "call_mcp_tool", "run_workflow", "invoke_subagent"):
             self.assertIn(f"  - {denied}\n", head.split("disallowedTools:")[1] + "\n")
         worker = installer.agent_for("antigravity", (FLOW.parents[3] / "agents/triplepstack-worker.md").read_text(encoding="utf-8"))
         whead = worker.split("\n---\n")[0]

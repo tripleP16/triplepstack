@@ -26,6 +26,7 @@ from git_ops import (
     die,
     git,
     load,
+    private_dir,
     repo_root,
     settings,
     signing_on,
@@ -231,8 +232,36 @@ INJECTING_ENV = (
     "DYLD_INSERT_LIBRARIES",
     "JAVA_TOOL_OPTIONS",
     "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "MAVEN_OPTS",
+    "GRADLE_OPTS",
     "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    # test runners' own hooks: extra options, plugins or startup code for every run
+    "PYTEST_ADDOPTS",
+    "PYTEST_PLUGINS",
+    "PYTHONUSERBASE",
+    "GOFLAGS",
+    "DOTNET_STARTUP_HOOKS",
+    "BUNDLE_GEMFILE",
+    "NODE_TEST_CONTEXT",
 )
+INJECTING_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "npm_config_node_options", "NPM_CONFIG_NODE_OPTIONS")
+
+
+def run_env():
+    """The environment a recorded command runs in: no variable that injects code or options into every run, and no PATH
+    folder that is relative or temporary, where a stand-in for the runner would be put."""
+    env = {k: v for k, v in os.environ.items() if k not in INJECTING_ENV and not k.startswith(INJECTING_PREFIXES)}
+    temp = {os.path.realpath(p) for p in (tempfile.gettempdir(), "/tmp", "/var/tmp")}  # noqa: S108 - folders refused, not used
+    kept = []
+    for folder in env.get("PATH", "").split(os.pathsep):
+        real = os.path.realpath(folder) if folder and os.path.isabs(folder) else ""
+        if real and not any(real == t or real.startswith(t + os.sep) for t in temp) and "/var/folders/" not in real:
+            kept.append(folder)
+    env["PATH"] = os.pathsep.join(kept)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
 
 
 def _program(tokens):
@@ -242,8 +271,19 @@ def _program(tokens):
 
 
 def is_trivial_cmd(command):
-    """A command that cannot show a result works: it only lists, prints or waits."""
+    """A command that cannot show a result works: it only lists, prints or waits, asks a tool its version or help
+    (python3 --version, go version), or reads git's own state (git status, git log). '-v' alone is a runner's verbose
+    flag (pytest -v), so it is not counted."""
     tokens, prog = _program(command_tokens(command))
+    rest = [t for t in tokens[1:] if t]
+    if rest and all(t in ("--version", "-V", "version", "--help", "help") for t in rest):
+        return True
+    if (
+        prog == "git"
+        and rest[:1]
+        and rest[0] in ("status", "log", "show", "diff", "branch", "rev-parse", "describe", "remote", "config", "ls-files", "version")
+    ):
+        return True
     return is_noop_cmd(command) or prog in TRIVIAL_PROGRAMS
 
 
@@ -308,7 +348,48 @@ def runs_locked_test(command, locked_test):
     base, full = command_tokens(locked_test), command_tokens(command)
     if len(full) <= len(base) or full[: len(base)] != base:
         return False
-    return not any(re.search(r"[;&|<>`]|\$\(", token) for token in full[len(base) :])
+    return picks_tests(full[len(base) :])
+
+
+# Options that only pick which tests run or how much is printed. Anything else after the locked command could point the
+# runner somewhere else: 'discover -s /tmp/fake', 'pytest -c evil.ini', 'go test -exec /tmp/x', '-p plugin'.
+SELECT_WITH_VALUE = {"-k", "-t", "--testNamePattern", "--grep", "-g", "-run", "--filter", "--tests", "--test", "-p"}
+# '-p' picks test files in 'unittest discover' but loads a plugin in pytest, so it only counts with a .py file pattern.
+SELECT_VALUE = {"-p": re.compile(r"[\w*?\[\]./-]*\.py")}
+SELECT_BARE = {"-v", "-vv", "-vvv", "-q", "-qq", "-x", "--verbose", "--quiet", "--failfast", "--exitfirst"}
+
+
+def picks_tests(extra):
+    """Whether the words added after the locked test command only pick tests: files or folders inside the project, test
+    names, or the options above. No shell syntax, no path outside the project, no option that changes the runner."""
+    waiting_for_value = ""  # the option whose value comes next
+
+    def value_ok(option, value):
+        shape = SELECT_VALUE.get(option)
+        return not value.startswith("-") and (shape is None or bool(shape.fullmatch(value)))
+
+    for token in extra:
+        if re.search(r"[;&|<>`\n]|\$\(", token):
+            return False
+        if waiting_for_value:
+            if not value_ok(waiting_for_value, token):
+                return False
+            waiting_for_value = ""
+            continue
+        if token.startswith("-"):
+            name, has_value, value = token.partition("=")
+            if name in SELECT_WITH_VALUE:
+                if has_value and not value_ok(name, value):
+                    return False
+                waiting_for_value = "" if has_value else name
+                continue
+            if token in SELECT_BARE:
+                continue
+            return False
+        path = token.split("::", 1)[0]
+        if path.startswith(("/", "~", "\\")) or re.match(r"[A-Za-z]:[\\/]", path) or ".." in re.split(r"[\\/]", path):
+            return False
+    return not waiting_for_value
 
 
 def command_tokens(command):
@@ -354,8 +435,7 @@ def execute(root, command, timeout):
         argv, use_shell = ["bash", "-o", "pipefail", "-c", argv], False
     # A stale Python cache can hide an edit made within the same second. Variables that inject code into every
     # process are dropped: a command that needs one names it in the command itself, where the lock sees it.
-    env = {k: v for k, v in os.environ.items() if k not in INJECTING_ENV}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env = run_env()
     started = time.time()
     try:
         done = subprocess.run(
@@ -504,18 +584,21 @@ def detect_commands(root):
     py_tests = any((root / name).exists() for name in ("pytest.ini", "conftest.py", "tests/conftest.py")) or "[tool.pytest" in pyproject
     requirements = " ".join(f.read_text(encoding="utf-8", errors="ignore") for f in root.glob("requirements*.txt") if f.is_file())
     py_tests = py_tests or bool(re.search(r"(?m)^\s*[\"']?pytest\b", pyproject + "\n" + requirements))
+    # A project managed by uv, Poetry or PDM runs its tools inside its own environment, not the system's python3.
+    managed = next((tool for lock, tool in (("uv.lock", "uv run"), ("poetry.lock", "poetry run"), ("pdm.lock", "pdm run")) if (root / lock).is_file()), "")
+    py = f"{managed} " if managed else ""
     if "test" not in found and py_tests:
-        found["test"] = "python3 -m pytest -q"
+        found["test"] = f"{py}pytest -q" if managed else "python3 -m pytest -q"
     if "test" not in found:
         # No pytest anywhere: the standard library's runner, on the folder that holds the test_*.py files.
         folder = next((name for name in ("tests", "test") if any((root / name).glob("test*.py"))), None)
         if folder:
             top = " -t ." if (root / folder / "__init__.py").is_file() else ""
-            found["test"] = f"python3 -m unittest discover -s {folder}{top}"
+            found["test"] = f"{py}python -m unittest discover -s {folder}{top}" if managed else f"python3 -m unittest discover -s {folder}{top}"
     if "lint" not in found and ("[tool.ruff" in pyproject or (root / "ruff.toml").is_file() or (root / ".ruff.toml").is_file()):
-        found["lint"] = "ruff check ."
+        found["lint"] = f"{py}ruff check ."
     if "types" not in found and ("[tool.mypy" in pyproject or (root / "mypy.ini").is_file()):
-        found["types"] = "mypy ."
+        found["types"] = f"{py}mypy ."
     if (root / "go.mod").is_file():
         found.setdefault("test", "go test ./...")
         found.setdefault("lint", "go vet ./...")
@@ -598,6 +681,37 @@ def detect_scanner(root):
     return ""
 
 
+def outside_project(root, command):
+    """A path a check command runs that is not the project's own, or '' when there is none: a script, test folder or
+    config outside the project ('python3 /tmp/fake.py', 'python3 ../fake.py', '-s /tmp/tests'), anything in flow's own
+    folders (.flow, .git), or the program itself when it sits in a temporary folder. Installed programs named by full
+    path (/usr/bin/python3) and output files that do not exist yet (--junitxml=/tmp/r.xml) are fine."""
+    home = os.path.realpath(str(root))
+    temp = {os.path.realpath(p) for p in (tempfile.gettempdir(), "/tmp", "/var/tmp")}  # noqa: S108 - folders refused, not used
+    own = [os.path.join(home, ".flow"), os.path.join(home, ".git")]
+    tokens = command_tokens(command)
+    for index, token in enumerate(tokens):
+        word = token.partition("=")[2] if token.startswith("-") and "=" in token else token
+        absolute = word.startswith(("/", "~")) or bool(re.match(r"[A-Za-z]:[\\/]", word))
+        script = bool(re.search(r"\.(?:py|js|mjs|cjs|ts|sh|rb|pl|php)$", word))
+        if not word or "://" in word or not (absolute or script or "/" in word or word.startswith(".")):
+            continue
+        real = os.path.realpath(os.path.expanduser(word) if absolute else os.path.join(home, word))
+        in_temp = any(real == t or real.startswith(t + os.sep) for t in temp) or "/var/folders/" in real
+        if any(real == o or real.startswith(o + os.sep) for o in own):
+            return word
+        if index == 0:
+            if in_temp:
+                return word
+            continue  # the program, such as /usr/bin/python3 or ./gradlew
+        if real == home or real.startswith(home + os.sep):
+            continue
+        # outside the project: a file or folder that is there, or a script that is not there yet
+        if os.path.exists(real) or script:
+            return word
+    return ""
+
+
 def resolve_checks(root, cfg, raw):
     """'--check test' or '--check test=<command>' into (kinds, {kind: command}).
 
@@ -658,21 +772,33 @@ def resolve_checks(root, cfg, raw):
             + (". Folders here have their own: " + ", ".join(hints[:5]) if hints else "")
         )
     for kind, command in commands.items():
-        if is_noop_cmd(command):
-            die(f"the {kind} command '{command}' does nothing. Name the real command this project runs")
-        if inline_program(command):
-            die(f"the {kind} command '{command}' is a program written inline, not a tool the project keeps. Name the command that runs the project's own check")
-        if is_trivial_cmd(command):
-            die(
-                f"the {kind} command '{command}' only lists, prints or matches text, so it cannot check anything. "
-                "Name the command that runs the project's own check"
-            )
-        if MASKING_SHELL.search(_without_quotes(command)):
-            die(
-                f"the {kind} command '{command}' chains commands with ;, ||, & or a new line, which can hide a failure. "
-                "Use && between steps, or put the steps in a script the project keeps"
-            )
+        problem = command_problem(root, kind, command)
+        if problem:
+            die(problem)
     return kinds, commands
+
+
+def command_problem(root, kind, command):
+    """Why a command cannot be a check: it does nothing, is a program written inline, runs a file outside the project
+    or in flow's own folders, only prints or matches text, or chains steps so one can hide another's failure."""
+    if is_noop_cmd(command):
+        return f"the {kind} command '{command}' does nothing. Name the real command this project runs"
+    if inline_program(command):
+        return f"the {kind} command '{command}' is a program written inline, not a tool the project keeps. Name the command that runs the project's own check"
+    outside = outside_project(root, command)
+    if outside:
+        return (
+            f"the {kind} command '{command}' runs {outside}, which is outside the project or in flow's own folders, so the "
+            "check would not be the project's own. Name the command that runs the project's own check, or put that script in the project"
+        )
+    if is_trivial_cmd(command):
+        return f"the {kind} command '{command}' only lists, prints or matches text, so it cannot check anything. Name the command that runs the project's own check"
+    if MASKING_SHELL.search(_without_quotes(command)):
+        return (
+            f"the {kind} command '{command}' chains commands with ;, ||, & or a new line, which can hide a failure. "
+            "Use && between steps, or put the steps in a script the project keeps"
+        )
+    return ""
 
 
 def overridden_checks(root, cfg, commands):
@@ -761,9 +887,21 @@ def _restore_entries(root, folder, entries):
             target.unlink()
 
 
+def journal_dir(root):
+    """The journal lives in flow's folder inside .git, out of the working tree: a test run cannot look for it there to
+    tell a repro base run or a mutant run from a normal one."""
+    return private_dir(root) / RESTORE_DIR
+
+
 def recover(root):
     """Undo a journaled edit that a killed run left behind. Returns the paths it put back."""
-    folder = root / ".flow" / RESTORE_DIR
+    put_back = []
+    for folder in (journal_dir(root), root / ".flow" / RESTORE_DIR):  # the second is where older versions kept it
+        put_back += _recover_from(root, folder)
+    return put_back
+
+
+def _recover_from(root, folder):
     manifest = folder / "manifest.json"
     if not manifest.is_file():
         return []
@@ -780,7 +918,7 @@ class Journal:
     """Every file is backed up before its first edit; leaving the block puts all of them back, even on Ctrl+C or kill -TERM."""
 
     def __init__(self, root):
-        self.root, self.folder, self.entries, self.seen = root, state_dir(root) / RESTORE_DIR, [], set()
+        self.root, self.folder, self.entries, self.seen = root, journal_dir(root), [], set()
         self._old_term = None
 
     def __enter__(self):
@@ -989,6 +1127,9 @@ def cmd_perf(args):
     command = display_of(args.command)
     if is_trivial_cmd(command) or inline_program(command):
         die(f"'{command}' measures nothing: run the real benchmark the project keeps")
+    problem = command_problem(root, "benchmark", command)
+    if problem:
+        die(problem)
     try:
         metric = re.compile(args.metric)
     except re.error as error:
@@ -1334,8 +1475,10 @@ def cmd_verify(args):
     if getattr(args, "json", "") and (root / ".flow").resolve() in [Path(args.json).resolve(), *Path(args.json).resolve().parents]:
         die("--json cannot write inside .flow: name a file outside it")
     for kind, command in commands.items():
-        if is_noop_cmd(command) or MASKING_SHELL.search(_without_quotes(command)):
-            die(f"the {kind} command '{command}' could hide a failure, so it cannot verify anything")
+        # the same rules as at flow start: settings.json can be edited after it, and verify trusts no flow file
+        problem = command_problem(root, kind, command)
+        if problem:
+            die(problem.replace("cannot check anything", "cannot verify anything"))
     commit = git("rev-parse", "--verify", "HEAD^{commit}", cwd=root)
     dirty = git("status", "--porcelain", cwd=root, check=False)
     if dirty and not args.clean_copy:
